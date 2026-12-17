@@ -178,3 +178,117 @@ test("every panel names the codes it needs", () => {
   assert.deepEqual(Object.keys(panelCatalog.kavenegar.codes), ["apiKey"]);
   assert.ok(panelCatalog.kavenegar.codes.apiKey!.isSecret);
 });
+
+/* ---------- Faraz SMS / IPPanel ---------- */
+
+const ippanel = { apiKey: "made-up-ippanel-key", sender: "+983000505" };
+
+test("IPPanel sends a pattern with named values and international numbers", async () => {
+  const { result, seen } = await send("ippanel", ippanel, {
+    json: { data: { message_outbox_ids: [1123594208] }, meta: { status: true, message: "انجام شد", message_code: "200-1" } },
+  });
+  assert.deepEqual(result, { status: "sent", messageId: "1123594208" });
+  assert.equal(seen[0]!.url, "https://edge.ippanel.com/v1/api/send");
+  assert.equal(seen[0]!.headers.authorization, "made-up-ippanel-key");
+  assert.deepEqual(JSON.parse(seen[0]!.body), {
+    sending_type: "pattern",
+    from_number: "+983000505",
+    code: "12345",
+    recipients: ["+989121234567"],
+    params: { order: "۱۲۳۴", name: "علی رضایی" },
+  });
+});
+
+test("IPPanel's errors are failures with the panel's message", async () => {
+  const { result } = await send("ippanel", ippanel, {
+    status: 401,
+    json: { data: null, meta: { status: false, message: "اطلاعات وارد شده صحیح نمی باشد", message_code: "400-1" } },
+  });
+  assert.equal(result.status, "failed");
+  assert.match((result as { reason: string }).reason, /400-1/);
+});
+
+test("IPPanel's credit is read from payment/credit/mine", async () => {
+  const { fetcher, seen } = fakeFetch({ json: { data: { credit: 6084722.5 }, meta: { status: true } } });
+  assert.deepEqual(await createPanels(fetcher).ippanel.check(ippanel), { ok: true, credit: "6084722.5" });
+  assert.equal(seen[0]!.url, "https://edge.ippanel.com/v1/api/payment/credit/mine");
+});
+
+/* ---------- Ghasedak ---------- */
+
+const ghasedak = { apiKey: "made-up-ghasedak-key" };
+
+test("Ghasedak sends a template by name with param/value inputs", async () => {
+  const { result, seen } = await send("ghasedak", ghasedak, {
+    json: { isSuccess: true, statusCode: 200, message: "با موفقیت انجام شد", data: { items: [{ messageId: "778899" }] } },
+  });
+  assert.deepEqual(result, { status: "sent", messageId: "778899" });
+  assert.equal(seen[0]!.url, "https://gateway.ghasedak.me/rest/api/v1/WebService/SendOtpSMS");
+  assert.equal(seen[0]!.headers.apikey, "made-up-ghasedak-key");
+  const body = JSON.parse(seen[0]!.body);
+  assert.equal(body.templateName, "12345");
+  assert.equal(body.receptors[0].mobile, "09121234567");
+  assert.deepEqual(body.inputs, [
+    { param: "order", value: "۱۲۳۴" },
+    { param: "name", value: "علی رضایی" },
+  ]);
+});
+
+test("Ghasedak: success without a message id still counts, a wrong key or no credit is a failure", async () => {
+  assert.deepEqual((await send("ghasedak", ghasedak, { json: { IsSuccess: true, StatusCode: 200, Data: {} } })).result, {
+    status: "sent",
+    messageId: "",
+  });
+  assert.equal((await send("ghasedak", ghasedak, { status: 401, json: { isSuccess: false, statusCode: 401, message: "x" } })).result.status, "failed");
+  assert.equal((await send("ghasedak", ghasedak, { json: { isSuccess: false, statusCode: 418, message: "x" } })).result.status, "failed");
+});
+
+test("Ghasedak's credit is read from GetAccountInformation", async () => {
+  const { fetcher, seen } = fakeFetch({ json: { isSuccess: true, statusCode: 200, data: { credit: 5000, plan: "x" } } });
+  assert.deepEqual(await createPanels(fetcher).ghasedak.check(ghasedak), { ok: true, credit: "5000" });
+  assert.equal(seen[0]!.url, "https://gateway.ghasedak.me/rest/api/v1/WebService/GetAccountInformation");
+  assert.equal(seen[0]!.method, "GET");
+});
+
+/* ---------- MaxSMS (Panelchi API) ---------- */
+
+const maxsms = { apiKey: "made-up-maxsms-key", sender: "10001" };
+
+test("MaxSMS sends a pattern with variables to api.panelchi.com", async () => {
+  const { result, seen } = await send("maxsms", maxsms, {
+    status: 201,
+    json: { data: { cost: "1540.00", message: "…", uid: "17765023114093517", status: "CREATED" }, meta: { message: "ok" } },
+  });
+  assert.deepEqual(result, { status: "sent", messageId: "17765023114093517" });
+  assert.equal(seen[0]!.url, "https://api.panelchi.com/sms/pattern");
+  assert.equal(seen[0]!.headers.authorization, "Bearer made-up-maxsms-key");
+  assert.deepEqual(JSON.parse(seen[0]!.body), {
+    pattern: "12345",
+    variables: { order: "۱۲۳۴", name: "علی رضایی" },
+    recipient: "+989121234567",
+    sourceNumber: "10001",
+  });
+});
+
+test("MaxSMS: a blacklisted recipient is a rejection, no balance a failure", async () => {
+  const problem = (status: number, code: number) => ({ status, json: { title: "x", code, detail: "جزئیات" } });
+  assert.equal((await send("maxsms", maxsms, problem(422, 3016))).result.status, "rejected");
+  const broke = (await send("maxsms", maxsms, problem(400, 2001))).result;
+  assert.equal(broke.status, "failed");
+  assert.match((broke as { reason: string }).reason, /2001/);
+  assert.equal((await send("maxsms", maxsms, problem(401, 401))).result.status, "failed");
+});
+
+test("MaxSMS's balance is read from account/info", async () => {
+  const { fetcher, seen } = fakeFetch({
+    json: { data: { accountInfo: {}, wallet: { availableBalance: "120.00", lockedBalance: "0", totalBalance: "120.00", unit: "SMS" } } },
+  });
+  assert.deepEqual(await createPanels(fetcher).maxsms.check(maxsms), { ok: true, credit: "120.00 SMS" });
+  assert.equal(seen[0]!.url, "https://api.panelchi.com/account/info");
+});
+
+test("the sender line has a default where the panel names one", () => {
+  assert.equal(panelCatalog.maxsms.codes.sender!.defaultValue, "10001");
+  assert.deepEqual(Object.keys(panelCatalog.ippanel.codes), ["apiKey", "sender"]);
+  assert.deepEqual(Object.keys(panelCatalog.ghasedak.codes), ["apiKey"]);
+});

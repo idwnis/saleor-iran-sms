@@ -1,6 +1,9 @@
 import type { Fetch } from "../http.ts";
 import { fake } from "./fake.ts";
+import { ghasedak } from "./ghasedak.ts";
+import { ippanel } from "./ippanel.ts";
 import { kavenegar } from "./kavenegar.ts";
+import { maxsms } from "./maxsms.ts";
 import { melipayamak } from "./melipayamak.ts";
 import { smsir } from "./smsir.ts";
 import type { CodeRule, Panel } from "./types.ts";
@@ -26,6 +29,13 @@ export const panelCatalog = {
   },
   smsir: { name: "sms.ir", codes: { apiKey }, patternHint: "templateId" },
   kavenegar: { name: "کاوه‌نگار", codes: { apiKey }, patternHint: "template" },
+  ippanel: { name: "فراز اس‌ام‌اس / IPPanel", codes: { apiKey, sender: matches(/^\+?\d{4,20}$/) }, patternHint: "code" },
+  ghasedak: { name: "قاصدک", codes: { apiKey }, patternHint: "templateName" },
+  maxsms: {
+    name: "مکث اس‌ام‌اس (MaxSMS)",
+    codes: { apiKey, sender: matches(/^\d{4,20}$/, { defaultValue: "10001" }) },
+    patternHint: "pattern",
+  },
   fake: { name: "پنل آزمایشی (fake)", codes: {}, patternHint: "—", isFake: true },
 } satisfies Record<string, CatalogEntry>;
 
@@ -35,5 +45,10 @@ export const isPanelId = (id: unknown): id is PanelId => panelIds.includes(id as
 export const catalogEntry = (id: PanelId): CatalogEntry => panelCatalog[id];
 
 export function createPanels(fetcher: Fetch): Record<PanelId, Panel> {
-  return { melipayamak: melipayamak(fetcher), smsir: smsir(fetcher), kavenegar: kavenegar(fetcher), fake: fake() };
+  return { melipayamak: melipayamak(fetcher), smsir: smsir(fetcher), kavenegar: kavenegar(fetcher),
+    ippanel: ippanel(fetcher),
+    ghasedak: ghasedak(fetcher),
+    maxsms: maxsms(fetcher),
+    fake: fake(),
+  };
 }
