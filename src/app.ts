@@ -17,6 +17,7 @@ import { addOrderNote, readOwnApp, type SaleorApi, SaleorError, saveOwnSettings 
 import type { Installation, InstallationStore } from "./saleor/installation.ts";
 import { checkStaff, isSignedBySaleor } from "./saleor/keys.ts";
 import { sendSms } from "./sender.ts";
+import { addTestLogin } from "./test-login.ts";
 import {
   applyChanges,
   defaultSettings,
@@ -81,6 +82,7 @@ export function createApp(deps: Deps) {
   });
   app.use("/api/*", bodyLimit({ maxSize: 256 * 1024 }));
   app.get("/health", (c) => c.json({ status: "ok" }));
+  addTestLogin(app, config);
   app.use("/static/*", serveStatic({ root: "public", rewriteRequestPath: (path) => path.replace(/^\/static/, "") }));
 
   /* ---------- installing ---------- */

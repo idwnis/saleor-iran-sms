@@ -190,3 +190,10 @@ summary::after {
   .table td:nth-child(even) { text-align: end; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* The local test login page */
+.test-login { max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+.test-login form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.test-login #phone { margin-top: 24px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 18px; }
+.test-login #texts { padding: 0; list-style: none; }
+.test-login #texts li { margin: 6px 0; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); }
