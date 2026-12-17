@@ -1,0 +1,6 @@
+node_modules/
+.env
+.data/
+.superpowers/
+__pycache__/
+*.egg-info/
