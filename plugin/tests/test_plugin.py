@@ -172,3 +172,43 @@ def test_the_signature_matches_the_apps_format():
     header = client.signature_header("k", body, 1_700_000_000)
     expected = hmac.new(b"k", f"1700000000.{body}".encode(), hashlib.sha256).hexdigest()
     assert header == f"t=1700000000,v1={expected}"
+
+
+@pytest.mark.django_db
+def test_a_placeholder_address_registered_with_a_password_is_never_taken_over(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    squatter = User.objects.create(email="m09121234567@sms-login.invalid")
+    squatter.set_password("chosen-by-someone-else")
+    squatter.save()
+    with pytest.raises(ValidationError):
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    squatter.refresh_from_db()
+    assert "mobile" not in squatter.private_metadata
+
+
+@pytest.mark.django_db
+def test_a_placeholder_account_that_lost_its_number_gets_it_back_and_stays_passwordless(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    old = User.objects.create(email="m09121234567@sms-login.invalid", is_confirmed=False)
+    old.set_unusable_password()
+    old.save()
+    tokens = make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    old.refresh_from_db()
+    assert tokens.user.pk == old.pk
+    assert old.private_metadata == {"mobile": "09121234567"}
+    assert old.is_confirmed and not old.has_usable_password()
+
+
+def test_the_plugin_waits_longer_than_a_main_and_a_backup_panel_together(monkeypatch):
+    seen = {}
+
+    def fake_post(url, **kwargs):
+        seen["timeout"] = kwargs["timeout"]
+        raise client.requests.ConnectionError()
+
+    monkeypatch.setattr(client.requests, "post", fake_post)
+    assert client.call("http://sms.local", SECRET, "/api/login/send", {}) is None
+    # The app tries the main panel then the backup, each for up to 8 seconds.
+    assert seen["timeout"] > 2 * 8

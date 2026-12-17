@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyChanges, defaultSettings, parseSettings, publicSettings, renewSharedSecret, SettingsError } from "../src/settings.ts";
+import { applyChanges, defaultSettings, LIMIT_RANGES, parseSettings, publicSettings, renewSharedSecret, SettingsError } from "../src/settings.ts";
 
 const refuses = (input: unknown, field: string, code: string, options = {}) =>
   assert.throws(
@@ -15,7 +15,7 @@ test("every message starts with a Persian text, on, except login", () => {
   assert.equal(messages.placedPaid.enabled, true);
   assert.match(messages.login.text, /\{code\}/);
   assert.equal(login.enabled, false);
-  assert.deepEqual(login.limits, { codeSeconds: 120, maxTries: 5, resendSeconds: 60, perHour: 5, perDay: 10, perIpHour: 20 });
+  assert.deepEqual(login.limits, { codeSeconds: 120, maxTries: 5, resendSeconds: 60, perHour: 5, perDay: 10, perIpHour: 20, perShopHour: 100 });
 });
 
 test("an unknown placeholder is refused", () => {
@@ -107,4 +107,9 @@ test("saved settings are read back, and missing parts take the defaults", () => 
   assert.equal(read.messages.paid.enabled, false);
   assert.match(read.messages.paid.text, /\{order\}/);
   assert.equal(read.login.limits.perDay, 10);
+});
+
+test("the shop-wide hourly ceiling on login texts has a default and a range", () => {
+  assert.equal(defaultSettings().login.limits.perShopHour, 100);
+  assert.deepEqual(LIMIT_RANGES.perShopHour, [10, 5000]);
 });

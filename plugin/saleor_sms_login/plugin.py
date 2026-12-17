@@ -165,9 +165,12 @@ class SmsLoginPlugin(BasePlugin):
                 },
             )
             if not created:
-                # The placeholder address exists but lost its number: give it back.
-                if user.is_staff or not user.is_active:
+                # The placeholder address exists but lost its number. Give it back only to an account this plugin
+                # made: one with a password may have been registered by someone else to catch this number.
+                if user.is_staff or not user.is_active or user.has_usable_password():
+                    logger.warning("SMS login refused: the placeholder address belongs to an account with a password.")
                     _refuse(UNAVAILABLE, AccountErrorCode.INVALID_CREDENTIALS)
                 user.store_value_in_private_metadata({"mobile": mobile})
-                user.save(update_fields=["private_metadata", "updated_at"])
+                user.is_confirmed = True
+                user.save(update_fields=["private_metadata", "is_confirmed", "updated_at"])
             return user, created

@@ -184,3 +184,36 @@ test("no code reaches the send log or the server log", async () => {
   const everything = JSON.stringify(entries) + t.printed.join("\n");
   assert.ok(!everything.includes(code), "the code is in a log");
 });
+
+test("all addresses in one IPv6 /64 count as one connection for the per-IP limit", () => {
+  const { login } = codes();
+  for (let i = 0; i < LIMITS.perIpHour; i++) {
+    assert.equal(request(login, `0912000${String(i).padStart(4, "0")}`, `2001:db8:1:2::${i.toString(16)}`).status, "ok");
+  }
+  assert.equal(request(login, "09129999998", "2001:db8:1:2:ffff:1:2:3").status, "limited");
+  assert.equal(request(login, "09129999998", "2001:0db8:0001:0003::1").status, "ok");
+  assert.equal(request(login, "09129999997", "::ffff:5.6.7.8").status, "ok");
+});
+
+test("no more login texts than the shop-wide hourly ceiling, from any numbers and addresses", () => {
+  const { login, time } = codes();
+  const limits = { ...LIMITS, perShopHour: 3 };
+  for (let i = 0; i < 3; i++) assert.equal(login.request(`0912000000${i}`, `5.6.7.${i}`, limits).status, "ok");
+  assert.equal(login.request("09120000009", "9.9.9.9", limits).status, "limited");
+  time.pass(61 * MINUTE);
+  assert.equal(login.request("09120000009", "9.9.9.9", limits).status, "ok");
+});
+
+test("a new code after wrong tries resets only the tries, not the counters", () => {
+  const { login, time } = codes();
+  const limits = { ...LIMITS, perHour: 2, maxTries: 3 };
+  login.request("09121234567", "5.6.7.8", limits);
+  assert.deepEqual(login.check("09121234567", "00000", limits), { status: "wrong", triesLeft: 2 });
+  time.pass(limits.resendSeconds * 1000);
+  const second = login.request("09121234567", "5.6.7.8", limits) as { code: string };
+  assert.match(second.code, /^\d{5}$/);
+  assert.deepEqual(login.check("09121234567", "00000", limits), { status: "wrong", triesLeft: 2 });
+  time.pass(limits.resendSeconds * 1000);
+  assert.equal(login.request("09121234567", "5.6.7.8", limits).status, "limited");
+  assert.deepEqual(login.check("09121234567", second.code, limits), { status: "ok" });
+});

@@ -7,7 +7,8 @@ import time
 
 import requests
 
-TIMEOUT_SECONDS = 10
+# The app may try the main panel and then the backup, each for up to 8 seconds.
+TIMEOUT_SECONDS = 20
 
 
 def signature_header(secret: str, body: str, at_seconds: int) -> str:

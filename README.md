@@ -7,7 +7,8 @@ shoppers sign in with their mobile number and a code, with no password.
   there is one) or cancelled. An order paid as it is placed gets one «ثبت و پرداخت» text, not two. The owner and
   chosen staff get a text for every new order. Each text is shown on the order's history in the dashboard.
 - **Login by SMS code.** 5-digit codes with an expiry, a limit on tries, a wait before a new code, and limits per
-  number and per connection. Codes are never written to any log.
+  number, per connection (an IPv6 /64 counts as one) and for the whole shop per hour. Codes are never written to
+  any log.
 - **Panels.** MeliPayamak, sms.ir, Kavenegar, Faraz SMS / IPPanel, Ghasedak and MaxSMS, with pattern (template) sending,
   plus a backup panel used when the main one does not answer.
 

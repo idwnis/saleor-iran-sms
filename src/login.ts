@@ -22,10 +22,27 @@ interface Pending {
 export type RequestResult = { status: "ok"; code: string } | { status: "wait"; seconds: number } | { status: "limited" };
 export type CheckResult = { status: "ok" } | { status: "wrong"; triesLeft: number } | { status: "expired" };
 
+/**
+ * The key the per-IP limit counts by. One IPv6 client usually holds a whole /64, so it counts as one;
+ * IPv4 written as IPv6 (::ffff:1.2.3.4) counts as the IPv4 address.
+ */
+export function addressKey(ip: string): string {
+  const address = ip.trim().toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address);
+  if (mapped) return mapped[1]!;
+  if (!address.includes(":")) return address;
+  const [head = "", tail = ""] = address.split("::");
+  const front = head ? head.split(":") : [];
+  const back = address.includes("::") && tail ? tail.split(":") : [];
+  const groups = address.includes("::") ? [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back] : front;
+  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
 export function createLoginCodes({ secretKey, now = Date.now }: { secretKey: string; now?: () => number }) {
   const pending = new Map<string, Pending>();
   const sendsByNumber = new Map<string, number[]>();
   const requestsByAddress = new Map<string, number[]>();
+  let shopSends: number[] = [];
   const hashOf = (mobile: string, code: string) => createHmac("sha256", secretKey).update(`${mobile}:${code}`).digest();
 
   /** Keeps the times within the window and returns them. */
@@ -47,14 +64,18 @@ export function createLoginCodes({ secretKey, now = Date.now }: { secretKey: str
       const current = pending.get(mobile);
       const waitUntil = current ? current.sentAt + limits.resendSeconds * 1000 : 0;
       if (waitUntil > now()) return { status: "wait", seconds: Math.ceil((waitUntil - now()) / 1000) };
-      const fromAddress = recent(requestsByAddress, ip, HOUR);
+      const address = addressKey(ip);
+      const fromAddress = recent(requestsByAddress, address, HOUR);
       fromAddress.push(now());
-      requestsByAddress.set(ip, fromAddress);
+      requestsByAddress.set(address, fromAddress);
       if (fromAddress.length > limits.perIpHour) return { status: "limited" };
       const daily = recent(sendsByNumber, mobile, DAY);
       if (daily.length >= limits.perDay || daily.filter((time) => time > now() - HOUR).length >= limits.perHour) {
         return { status: "limited" };
       }
+      shopSends = shopSends.filter((time) => time > now() - HOUR);
+      if (shopSends.length >= limits.perShopHour) return { status: "limited" };
+      shopSends.push(now());
       daily.push(now());
       sendsByNumber.set(mobile, daily);
       const code = String(randomInt(0, 100_000)).padStart(5, "0");

@@ -22,6 +22,8 @@ export interface LoginLimits {
   perHour: number;
   perDay: number;
   perIpHour: number;
+  /** Login texts the whole shop may send in an hour: a ceiling on what an attack can cost. */
+  perShopHour: number;
 }
 
 export interface Settings {
@@ -65,6 +67,7 @@ export const LIMIT_RANGES: Record<keyof LoginLimits, [number, number]> = {
   perHour: [1, 20],
   perDay: [1, 50],
   perIpHour: [1, 200],
+  perShopHour: [10, 5000],
 };
 
 const forEach = <K extends string, T>(keys: readonly K[], make: (key: K) => T) =>
@@ -82,7 +85,7 @@ export const defaultSettings = (): Settings => ({
   panels: forEach(panelIds, (id) => ({ codes: defaultCodes(id) })),
   messages: forEach(messageIds, (id) => ({ enabled: id !== "login", text: DEFAULT_TEXTS[id], patterns: {} })),
   staff: [],
-  login: { enabled: false, sharedSecret: "", limits: { codeSeconds: 120, maxTries: 5, resendSeconds: 60, perHour: 5, perDay: 10, perIpHour: 20 } },
+  login: { enabled: false, sharedSecret: "", limits: { codeSeconds: 120, maxTries: 5, resendSeconds: 60, perHour: 5, perDay: 10, perIpHour: 20, perShopHour: 100 } },
 });
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
