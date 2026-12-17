@@ -10,6 +10,10 @@ export interface SenderDeps {
   log: SendLog;
 }
 
+/** A login entry keeps only the panel's reason, with anything that could be the code taken out. */
+const withoutCode = (result: Outcome, code: string) =>
+  result.status === "sent" ? "" : (code ? result.reason.replaceAll(code, "•••") : result.reason).replace(/(?<!\d)\d{4,6}(?!\d)/g, "•••");
+
 export type Outcome = SendResult | { status: "skipped"; reason: string };
 
 /**
@@ -34,7 +38,7 @@ export async function sendSms(
       message: isTest ? "test" : message,
       panel,
       result: result.status,
-      detail: result.status === "sent" ? (message === "login" ? "" : `id ${result.messageId}`) : result.reason,
+      detail: message === "login" ? withoutCode(result, values.code ?? "") : result.status === "sent" ? `id ${result.messageId}` : result.reason,
       ...(orderNumber && { orderNumber }),
     });
 

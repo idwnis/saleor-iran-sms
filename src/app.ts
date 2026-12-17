@@ -5,6 +5,7 @@ import type { JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
 import type { SendLog, SentKeys } from "./log.ts";
+import { createLoginCodes, isSignedByPlugin, SIGNATURE_HEADER } from "./login.ts";
 import { APP_IDENTIFIER, manifest, orderWebhooks } from "./manifest.ts";
 import type { WebhookOrder } from "./messages.ts";
 import { normalizeMobile } from "./mobile.ts";
@@ -128,6 +129,69 @@ export function createApp(deps: Deps) {
     });
   }
 
+  /** Settings for login requests come from Saleor; kept 30 seconds so that a burst of logins asks once. */
+  let cached: { settings: Settings; until: number } | null = null;
+  const loadSettings = async ({ token }: Installation) => openSettings((await readOwnApp(api, token))?.privateMetafield);
+  const save = async (installation: Installation, settings: Settings) => {
+    await saveOwnSettings(api, installation.token, installation.appId, encrypt(JSON.stringify(settings), config.secretKey));
+    cached = null;
+  };
+
+  /* ---------- login codes, asked for by the Saleor plugin ---------- */
+
+  const now = deps.now ?? Date.now;
+  const codes = createLoginCodes({ secretKey: config.secretKey, now });
+  const loginSettings = async (installation: Installation) => {
+    if (!cached || cached.until < now()) cached = { settings: await loadSettings(installation), until: now() + 30_000 };
+    return cached.settings;
+  };
+  type PluginAnswer = (c: Context, settings: Settings, input: Record<string, unknown>) => Promise<Response>;
+  const fromPlugin = (answer: PluginAnswer) => async (c: Context) => {
+    const installation = await store.get();
+    if (!installation) return c.json({ error: "not_installed" }, 409);
+    const body = await c.req.text();
+    const settings = await loginSettings(installation);
+    if (!isSignedByPlugin(settings.login.sharedSecret, body, c.req.header(SIGNATURE_HEADER), now())) {
+      return c.json({ error: "signature" }, 401);
+    }
+    c.header("Cache-Control", "no-store");
+    let input: unknown = null;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      /* answered below */
+    }
+    if (typeof input !== "object" || input === null) return c.json({ error: "body" }, 400);
+    if (!settings.login.enabled) return c.json({ status: "disabled" });
+    return answer(c, settings, input as Record<string, unknown>);
+  };
+
+  app.post(
+    "/api/login/send",
+    fromPlugin(async (c, settings, input) => {
+      const mobile = normalizeMobile(String(input.mobile ?? ""));
+      if (!mobile) return c.json({ status: "invalid_mobile" });
+      const asked = codes.request(mobile, String(input.ip ?? "unknown").slice(0, 64), settings.login.limits);
+      if (asked.status !== "ok") return c.json(asked);
+      const outcome = await sendSms(orderDeps, settings, mobile, "login", { code: asked.code, shop: settings.shopName });
+      if (outcome.status !== "sent") {
+        codes.forget(mobile);
+        return c.json({ status: "failed" });
+      }
+      return c.json({ status: "sent", resendSeconds: settings.login.limits.resendSeconds });
+    }),
+  );
+
+  app.post(
+    "/api/login/check",
+    fromPlugin(async (c, settings, input) => {
+      const mobile = normalizeMobile(String(input.mobile ?? ""));
+      if (!mobile) return c.json({ status: "invalid_mobile" });
+      const checked = codes.check(mobile, String(input.code ?? ""), settings.login.limits);
+      return c.json(checked.status === "ok" ? { status: "ok", mobile } : checked);
+    }),
+  );
+
   /* ---------- pages in the dashboard ---------- */
 
   app.get("/dashboard/*", (c) => dashboardPage(c, config));
@@ -143,9 +207,6 @@ export function createApp(deps: Deps) {
     c.header("Cache-Control", "no-store");
     return answer(c, installation);
   };
-  const loadSettings = async ({ token }: Installation) => openSettings((await readOwnApp(api, token))?.privateMetafield);
-  const save = (installation: Installation, settings: Settings) =>
-    saveOwnSettings(api, installation.token, installation.appId, encrypt(JSON.stringify(settings), config.secretKey));
 
   app.get(
     "/api/settings",
