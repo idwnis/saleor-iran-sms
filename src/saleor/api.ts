@@ -39,3 +39,13 @@ export async function saveOwnSettings(api: SaleorApi, token: string, appId: stri
   );
   if (result.errors[0]) throw new SaleorError(result.errors[0].message);
 }
+
+/** A line in the order's history, written as this app. */
+export async function addOrderNote(api: SaleorApi, token: string, orderId: string, message: string) {
+  const { orderNoteAdd: result } = await api<{ orderNoteAdd: { errors: { message: string }[] } }>(
+    token,
+    `mutation($order: ID!, $message: String!) { orderNoteAdd(order: $order, input: { message: $message }) { errors { message } } }`,
+    { order: orderId, message },
+  );
+  if (result.errors[0]) throw new SaleorError(result.errors[0].message);
+}
