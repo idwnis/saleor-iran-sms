@@ -1,0 +1,17 @@
+[project]
+name = "saleor-sms-login"
+version = "0.1.0"
+description = "Login by SMS code for Saleor: a plugin that asks the saleor-iran-sms app to send and check the code"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["requests"]
+
+[project.entry-points."saleor.plugins"]
+saleor_sms_login = "saleor_sms_login.plugin:SmsLoginPlugin"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["saleor_sms_login"]

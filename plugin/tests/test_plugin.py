@@ -1,0 +1,174 @@
+"""Run inside the Saleor container: python -m pytest -p conftest -n0 /plugins/saleor-sms-login/tests"""
+
+import hashlib
+import hmac
+import json
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.test import RequestFactory
+
+from saleor.account.models import User
+from saleor.core.jwt import JWT_REFRESH_TYPE, jwt_decode
+
+from saleor_sms_login import client
+from saleor_sms_login.plugin import SmsLoginPlugin
+
+SECRET = "shared-secret-for-tests-0123456789abcdef"
+
+
+def make_plugin(**config):
+    values = {
+        "app_url": "http://sms.local",
+        "shared_secret": SECRET,
+        "email_domain": "sms-login.invalid",
+        "trusted_proxy_count": "0",
+        **config,
+    }
+    return SmsLoginPlugin(configuration=[{"name": k, "value": v} for k, v in values.items()], active=True)
+
+
+def request(remote="5.6.7.8", forwarded=None):
+    meta = {"REMOTE_ADDR": remote}
+    if forwarded:
+        meta["HTTP_X_FORWARDED_FOR"] = forwarded
+    return RequestFactory().post("/graphql/", **meta)
+
+
+@pytest.fixture
+def app_answers(monkeypatch):
+    """Replaces the call to the SMS app; records what was asked."""
+    asked = []
+    answers = {}
+
+    def fake_call(app_url, secret, path, body):
+        asked.append({"app_url": app_url, "secret": secret, "path": path, "body": body})
+        return answers[path]
+
+    monkeypatch.setattr(client, "call", fake_call)
+    return asked, answers
+
+
+def test_asking_for_a_code_passes_the_mobile_and_the_shoppers_address(app_answers):
+    asked, answers = app_answers
+    answers["/api/login/send"] = {"status": "sent", "resendSeconds": 60}
+    result = make_plugin().external_authentication_url({"mobile": "۰۹۱۲۱۲۳۴۵۶۷"}, request(), {})
+    assert result == {"status": "sent", "resendSeconds": 60}
+    assert asked[0]["path"] == "/api/login/send"
+    assert asked[0]["body"] == {"mobile": "۰۹۱۲۱۲۳۴۵۶۷", "ip": "5.6.7.8"}
+
+
+def test_only_known_fields_of_the_apps_answer_reach_the_shopper(app_answers):
+    _, answers = app_answers
+    answers["/api/login/send"] = {"status": "wait", "seconds": 40, "extra": "x"}
+    assert make_plugin().external_authentication_url({"mobile": "09121234567"}, request(), {}) == {
+        "status": "wait",
+        "seconds": 40,
+    }
+
+
+def test_the_forwarded_address_is_used_only_behind_a_trusted_proxy(app_answers):
+    asked, answers = app_answers
+    answers["/api/login/send"] = {"status": "sent", "resendSeconds": 60}
+    forwarded = "1.1.1.1, 2.2.2.2"
+    make_plugin().external_authentication_url({"mobile": "09121234567"}, request("10.0.0.5", forwarded), {})
+    assert asked[-1]["body"]["ip"] == "10.0.0.5"
+    make_plugin(trusted_proxy_count="1").external_authentication_url(
+        {"mobile": "09121234567"}, request("10.0.0.5", forwarded), {}
+    )
+    assert asked[-1]["body"]["ip"] == "2.2.2.2"
+
+
+@pytest.mark.django_db
+def test_a_new_number_becomes_a_customer_with_a_placeholder_email(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    tokens = make_plugin().external_obtain_access_tokens(
+        {"mobile": "09121234567", "code": "12345"}, request(), None
+    )
+    user = User.objects.get(email="m09121234567@sms-login.invalid")
+    assert tokens.user == user
+    assert user.private_metadata == {"mobile": "09121234567"}
+    assert user.is_active and user.is_confirmed and not user.is_staff
+    assert not user.has_usable_password()
+    assert jwt_decode(tokens.token)["email"] == user.email
+    refresh = jwt_decode(tokens.refresh_token)
+    assert refresh["type"] == JWT_REFRESH_TYPE
+    assert refresh["csrfToken"] == tokens.csrf_token
+
+
+@pytest.mark.django_db
+def test_the_same_number_signs_in_to_the_same_customer(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    plugin = make_plugin()
+    first = plugin.external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    second = plugin.external_obtain_access_tokens({"mobile": "09121234567", "code": "2"}, request(), None)
+    assert first.user.pk == second.user.pk
+    assert User.objects.filter(private_metadata__mobile="09121234567").count() == 1
+
+
+@pytest.mark.django_db
+def test_a_number_on_its_public_metadata_does_not_count(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    claimer = User.objects.create(email="claimer@example.com", metadata={"mobile": "09121234567"})
+    tokens = make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    assert tokens.user.pk != claimer.pk
+
+
+@pytest.mark.django_db
+def test_a_staff_account_never_signs_in_by_sms(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    User.objects.create(email="staff@example.com", is_staff=True, private_metadata={"mobile": "09121234567"})
+    with pytest.raises(ValidationError):
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+
+
+@pytest.mark.django_db
+def test_two_accounts_with_one_number_are_refused(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    for email in ("a@example.com", "b@example.com"):
+        User.objects.create(email=email, private_metadata={"mobile": "09121234567"})
+    with pytest.raises(ValidationError):
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+
+
+@pytest.mark.django_db
+def test_an_inactive_customer_is_refused(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    User.objects.create(email="off@example.com", is_active=False, private_metadata={"mobile": "09121234567"})
+    with pytest.raises(ValidationError) as error:
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    assert error.value.error_dict["code"][0].code == "inactive"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "answer",
+    [{"status": "wrong", "triesLeft": 3}, {"status": "expired"}, {"status": "invalid_mobile"}, {"status": "disabled"}, None],
+)
+def test_a_code_the_app_does_not_accept_creates_no_one(app_answers, answer):
+    _, answers = app_answers
+    answers["/api/login/check"] = answer
+    with pytest.raises(ValidationError):
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    assert not User.objects.filter(email__startswith="m0912").exists()
+
+
+def test_an_inactive_plugin_does_nothing(app_answers):
+    asked, _ = app_answers
+    plugin = make_plugin()
+    plugin.active = False
+    assert plugin.external_authentication_url({"mobile": "09121234567"}, request(), {"x": 1}) == {"x": 1}
+    assert asked == []
+
+
+def test_the_signature_matches_the_apps_format():
+    body = json.dumps({"a": 1})
+    header = client.signature_header("k", body, 1_700_000_000)
+    expected = hmac.new(b"k", f"1700000000.{body}".encode(), hashlib.sha256).hexdigest()
+    assert header == f"t=1700000000,v1={expected}"
