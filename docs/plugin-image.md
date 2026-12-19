@@ -38,5 +38,5 @@ This copy is gone when the container is recreated. Run the three lines again the
 The plugin's tests run inside the container with Saleor's own test setup:
 
 ```bash
-docker exec -w /app saleor-saleor-1 python -m pytest -c /app/pyproject.toml --rootdir=/plugins/saleor-sms-login -n0 -p no:cacheprovider -q /plugins/saleor-sms-login/tests
+docker exec -w /app saleor-saleor-1 python -m pytest -c /app/pyproject.toml --rootdir=/plugins/saleor-sms-login --ds=saleor.tests.settings -n0 -p no:cacheprovider -q /plugins/saleor-sms-login/tests
 ```

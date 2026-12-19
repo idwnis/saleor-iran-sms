@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from saleor.account.models import User
 from saleor.core.jwt import JWT_REFRESH_TYPE, jwt_decode
+from saleor.core.search import prefix_search
 
 from saleor_sms_login import client
 from saleor_sms_login.plugin import SmsLoginPlugin
@@ -108,6 +109,19 @@ def test_the_same_number_signs_in_to_the_same_customer(app_answers):
     second = plugin.external_obtain_access_tokens({"mobile": "09121234567", "code": "2"}, request(), None)
     assert first.user.pk == second.user.pk
     assert User.objects.filter(private_metadata__mobile="09121234567").count() == 1
+
+
+@pytest.mark.django_db
+def test_the_staff_can_find_the_customer(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    plugin = make_plugin()
+    user = plugin.external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None).user
+    assert list(prefix_search(User.objects.all(), "m0912123")) == [user]
+    # Customers of version 0.1.0 get it with their next sign-in.
+    User.objects.update(search_vector=None)
+    plugin.external_obtain_access_tokens({"mobile": "09121234567", "code": "2"}, request(), None)
+    assert list(prefix_search(User.objects.all(), "m09121234567")) == [user]
 
 
 @pytest.mark.django_db

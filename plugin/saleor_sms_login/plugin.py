@@ -19,6 +19,7 @@ from django.db import transaction
 
 from saleor.account.error_codes import AccountErrorCode
 from saleor.account.models import User
+from saleor.account.search import update_user_search_vector
 from saleor.account.utils import get_default_customer_type, send_user_event
 from saleor.core.jwt import create_access_token, create_refresh_token
 from saleor.graphql.account.mutations.authentication.utils import _get_new_csrf_token
@@ -37,6 +38,12 @@ MESSAGES = {
     "disabled": "ورود با پیامک خاموش است.",
 }
 UNAVAILABLE = "ورود با پیامک در دسترس نیست."
+
+
+def _make_searchable(user: User) -> None:
+    """Saleor's own mutations do this. Without it the staff cannot find the customer in the dashboard."""
+    if user.search_vector is None:
+        update_user_search_vector(user)
 
 
 def _refuse(message: str, code: AccountErrorCode = AccountErrorCode.INVALID):
@@ -153,6 +160,7 @@ class SmsLoginPlugin(BasePlugin):
                     _refuse(UNAVAILABLE, AccountErrorCode.INVALID_CREDENTIALS)
                 if not user.is_active:
                     _refuse("حساب شما غیرفعال است.", AccountErrorCode.INACTIVE)
+                _make_searchable(user)
                 return user, False
             email = f"m{mobile}@{self.email_domain}"
             user, created = User.objects.get_or_create(
@@ -174,4 +182,5 @@ class SmsLoginPlugin(BasePlugin):
                 user.store_value_in_private_metadata({"mobile": mobile})
                 user.is_confirmed = True
                 user.save(update_fields=["private_metadata", "is_confirmed", "updated_at"])
+            _make_searchable(user)
             return user, created

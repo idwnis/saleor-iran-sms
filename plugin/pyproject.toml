@@ -1,6 +1,6 @@
 [project]
 name = "saleor-sms-login"
-version = "0.1.0"
+version = "0.1.1"
 description = "Login by SMS code for Saleor: a plugin that asks the saleor-iran-sms app to send and check the code"
 license = "MIT"
 requires-python = ">=3.12"
