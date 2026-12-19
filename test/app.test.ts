@@ -217,3 +217,28 @@ test("staff see the texts that did not go, with the number hidden, and send or d
   assert.equal((await t.asStaff("DELETE", `/api/unsent/${second.id}`)).status, 200);
   assert.deepEqual(await unsent(), []);
 });
+
+test("the shop's other apps send a text once for each id, and only with the secret", async () => {
+  const sendSecret = "x".repeat(32);
+  const t = await setUp({ sendSecret });
+  t.setSaved(sealed(shopSettings));
+  const text = { id: "restock:7", to: "09121112233", message: "restock", values: { product: "گوشی", link: "https://shop.ir/p", code: "1" } };
+  const post = (body: object, secret = sendSecret) => t.send("POST", "/api/send", body, { authorization: `Bearer ${secret}` });
+  assert.equal((await post(text, "wrong")).status, 401);
+  assert.equal((await t.send("POST", "/api/send", text)).status, 401);
+  for (const wrong of [{ to: "021" }, { message: "login" }, { message: "paid" }, { id: "a b" }, { values: { link: "x".repeat(301) } }, { values: null }]) {
+    assert.equal((await post({ ...text, ...wrong })).status, 422, JSON.stringify(wrong));
+  }
+  const status = async (answer: Response) => [answer.status, ((await answer.json()) as any).status];
+  assert.deepEqual(await status(await post(text)), [202, "queued"]);
+  assert.deepEqual(await status(await post(text)), [202, "skipped"]);
+  await t.settle();
+  const { entries } = (await t.sendLog.list(0, 10)) as any;
+  assert.deepEqual(entries.map((e: any) => [e.message, e.result]), [["restock", "sent"]]);
+  assert.deepEqual(t.notes, []);
+});
+
+test("without a secret the address for other apps is closed", async () => {
+  const t = await setUp();
+  assert.equal((await t.send("POST", "/api/send", {}, { authorization: "Bearer " })).status, 401);
+});

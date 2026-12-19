@@ -5,8 +5,10 @@ import { normalizeMobile } from "./mobile.ts";
 import { catalogEntry, isPanelId, type PanelId, panelIds } from "./panels/index.ts";
 import type { PanelCodes } from "./panels/types.ts";
 
-export const messageIds = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder", "login"] as const;
+export const messageIds = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder", "restock", "priceDrop", "answer", "returnUpdate", "cartReminder", "login"] as const;
 export type MessageId = (typeof messageIds)[number];
+/** Sent for the shop's other apps, through /api/send. */
+export const appMessageIds = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder"] as const satisfies MessageId[];
 
 export interface MessageSettings {
   enabled: boolean;
@@ -47,7 +49,22 @@ export class SettingsError extends Error {
 }
 
 const ORDER_PLACEHOLDERS = ["order", "amount", "name", "tracking", "shop"];
-const LOGIN_PLACEHOLDERS = ["code", "shop"];
+/** What each text may contain. */
+export const PLACEHOLDERS: Record<MessageId, string[]> = {
+  placedPaid: ORDER_PLACEHOLDERS,
+  placed: ORDER_PLACEHOLDERS,
+  paid: ORDER_PLACEHOLDERS,
+  sent: ORDER_PLACEHOLDERS,
+  tracking: ORDER_PLACEHOLDERS,
+  cancelled: ORDER_PLACEHOLDERS,
+  staffNewOrder: ORDER_PLACEHOLDERS,
+  restock: ["product", "link", "shop"],
+  priceDrop: ["product", "amount", "link", "shop"],
+  answer: ["product", "link", "shop"],
+  returnUpdate: ["order", "status", "shop"],
+  cartReminder: ["name", "link", "stop", "shop"],
+  login: ["code", "shop"],
+};
 
 const DEFAULT_TEXTS: Record<MessageId, string> = {
   placedPaid: "{name} عزیز، سفارش {order} به مبلغ {amount} تومان ثبت و پرداخت شد. {shop}",
@@ -57,6 +74,11 @@ const DEFAULT_TEXTS: Record<MessageId, string> = {
   tracking: "کد رهگیری پستی سفارش {order}: {tracking} {shop}",
   cancelled: "{name} عزیز، سفارش {order} لغو شد. {shop}",
   staffNewOrder: "سفارش تازه {order} به مبلغ {amount} تومان ثبت شد.",
+  restock: "{product} موجود شد: {link} {shop}",
+  priceDrop: "قیمت {product} کم شد و {amount} تومان است: {link} {shop}",
+  answer: "پرسش شما درباره {product} پاسخ داده شد: {link} {shop}",
+  returnUpdate: "مرجوعی سفارش {order}: {status} {shop}",
+  cartReminder: "{name} عزیز، خرید شما نیمه‌تمام مانده است: {link} لغو یادآوری: {stop} {shop}",
   login: "کد ورود شما به {shop}: {code}",
 };
 
@@ -114,8 +136,7 @@ function cleanMessage(id: MessageId, saved: MessageSettings, input: unknown): Me
   if (typeof input.text === "string") {
     const text = input.text.trim().slice(0, 500);
     if (!text) throw new SettingsError(`messages.${id}.text`, "required");
-    const allowed = id === "login" ? LOGIN_PLACEHOLDERS : ORDER_PLACEHOLDERS;
-    if (placeholdersIn(text).some((name) => !allowed.includes(name))) {
+    if (placeholdersIn(text).some((name) => !PLACEHOLDERS[id].includes(name))) {
       throw new SettingsError(`messages.${id}.text`, "unknown_placeholder");
     }
     if (id === "login" && !placeholdersIn(text).includes("code")) throw new SettingsError(`messages.${id}.text`, "needs_code");
@@ -243,6 +264,7 @@ export function publicSettings(settings: Settings, { allowFake = false } = {}) {
       }),
     })),
     messages: settings.messages,
+    placeholders: PLACEHOLDERS,
     staff: settings.staff,
     login: { enabled: settings.login.enabled, limits: settings.login.limits, hasSecret: settings.login.sharedSecret !== "" },
     limitRanges: LIMIT_RANGES,

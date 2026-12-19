@@ -38,8 +38,9 @@ export const sealed = (settings: Settings) => encrypt(JSON.stringify(settings), 
 export async function setUp({
   installation = { appId: "app-1", token: "app-token" } as Installation | null,
   isTestLoginOn = true,
+  sendSecret = "",
   now,
-}: { installation?: Installation | null; isTestLoginOn?: boolean; now?: () => number } = {}) {
+}: { installation?: Installation | null; isTestLoginOn?: boolean; sendSecret?: string; now?: () => number } = {}) {
   let installed = installation;
   let saved: string | null = null;
   const notes: { order: string; message: string }[] = [];
@@ -68,6 +69,7 @@ export async function setUp({
       secretKey: SECRET,
       dataDir: directory,
       isTestLoginOn,
+      sendSecret,
     },
     keys,
     api,

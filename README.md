@@ -53,6 +53,22 @@ metadata; new ones get a placeholder email such as `m09121234567@sms-login.inval
 Codes and the counters behind the limits are kept **in the app's memory**. A restart forgets them: codes already
 sent stop working and the counters start again. Run one copy of the app.
 
+## Texts for your other apps
+
+With `SEND_SECRET` set, another app of the shop can send the texts under "Texts for the shop's other apps" (back in
+stock, price went down, question answered, return status, abandoned cart):
+
+```http
+POST /api/send
+Authorization: Bearer <SEND_SECRET>
+
+{ "id": "restock:1234", "to": "09121234567", "message": "restock", "values": { "product": "…", "link": "https://…" } }
+```
+
+`id` is the caller's own name for the text. The same id never brings a second text, so a caller that got no answer can
+simply ask again. `202` means the text is in this app's outbox; one the panel refuses shows up under "Texts that did
+not go". Without `SEND_SECRET` the address is closed.
+
 ## Run it on this computer
 
 Needs Node 24, and the local Saleor in Docker.

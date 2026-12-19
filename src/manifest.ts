@@ -1,12 +1,12 @@
 import { SETTINGS_KEY } from "./saleor/api.ts";
 
 export const APP_IDENTIFIER = "saleor.iran-sms";
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";
 
 /** Settings travel inside each signed webhook, so no extra call is needed and they are never out of date. */
 const RECIPIENT = `recipient { privateMetafield(key: "${SETTINGS_KEY}") }`;
 const ORDER = `order {
-  id number chargeStatus userEmail
+  id number chargeStatus isShippingRequired userEmail
   channel { currencyCode }
   total { gross { amount } }
   shippingAddress { firstName phone }

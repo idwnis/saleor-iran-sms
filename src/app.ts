@@ -1,6 +1,7 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
@@ -9,7 +10,7 @@ import { answerSignature, createLoginCodes, type LoginRoute, pluginSignature, SI
 import { APP_IDENTIFIER, manifest, orderWebhooks } from "./manifest.ts";
 import type { WebhookOrder } from "./messages.ts";
 import { maskMobile, normalizeMobile } from "./mobile.ts";
-import { type OrderEvent, queueOrderEvent, resume, sendJob } from "./orders.ts";
+import { type AppText, type OrderEvent, queueAppText, queueOrderEvent, resume, sendJob } from "./orders.ts";
 import type { Outbox } from "./outbox.ts";
 import { dashboardPage } from "./pages.ts";
 import { catalogEntry, isPanelId, type PanelId } from "./panels/index.ts";
@@ -20,10 +21,12 @@ import { checkStaff, isSignedBySaleor } from "./saleor/keys.ts";
 import { sendSms } from "./sender.ts";
 import { addTestLogin } from "./test-login.ts";
 import {
+  appMessageIds,
   applyChanges,
   defaultSettings,
   type MessageId,
   messageIds,
+  PLACEHOLDERS,
   parseSettings,
   publicSettings,
   renewSharedSecret,
@@ -55,7 +58,21 @@ interface OrderWebhookBody {
 }
 
 /** Example values for a test send; the code is not a real one. */
-const SAMPLE = { order: "۱۲۳۴", amount: "۲۵٬۰۰۰٬۰۰۰", name: "علی", tracking: "۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸۹۰۱۲", code: "۰۰۰۰۰" };
+const SAMPLE = { order: "۱۲۳۴", amount: "۲۵٬۰۰۰٬۰۰۰", name: "علی", tracking: "۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸۹۰۱۲", code: "۰۰۰۰۰", product: "گوشی نمونه", link: "https://example.ir/p", status: "تأیید شد", stop: "https://example.ir/s" };
+
+const digest = (text: string) => createHash("sha256").update(text).digest();
+
+/** Null when anything about the text is not as it should be. */
+function readAppText(input: unknown): AppText | null {
+  const { id, to, message, values } = (input ?? {}) as Record<string, unknown>;
+  const mobile = typeof to === "string" ? normalizeMobile(to) : null;
+  const known = appMessageIds.find((one) => one === message);
+  if (typeof id !== "string" || !/^[\w:.-]{4,120}$/.test(id) || !mobile || !known) return null;
+  if (typeof values !== "object" || values === null) return null;
+  const clean = Object.entries(values).filter(([name]) => name !== "shop" && PLACEHOLDERS[known].includes(name));
+  if (clean.some(([, value]) => typeof value !== "string" || value.length > 300)) return null;
+  return { id, to: mobile, message: known, values: Object.fromEntries(clean) as Record<string, string> };
+}
 
 const sameAddress = (a: string | undefined, b: string) => {
   try {
@@ -320,6 +337,22 @@ export function createApp(deps: Deps) {
     "/api/unsent/:id",
     forStaff(async (c) => ((await outbox.remove(c.req.param("id") ?? "", "unsent")) ? c.json({}) : c.json({ error: "gone" }, 409))),
   );
+
+  /* ---------- texts for the shop's other apps ---------- */
+
+  app.post("/api/send", async (c) => {
+    const given = /^Bearer (.+)$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+    if (!config.sendSecret || !timingSafeEqual(digest(given), digest(config.sendSecret))) return c.json({ error: "secret" }, 401);
+    const text = readAppText(await c.req.json().catch(() => null));
+    if (!text) return c.json({ error: "body" }, 422);
+    const installation = await store.get();
+    if (!installation) return c.json({ error: "not_installed" }, 409);
+    const settings = await loginSettings(installation);
+    const job = await oneEvent(() => queueAppText(orderDeps, settings, text));
+    if (job) background(sendJob(orderDeps, settings, job.id).catch((error: Error) => print(`send: ${error.name}`)));
+    // Accepted: from here on the text is in this app's own outbox.
+    return c.json({ status: job ? "queued" : "skipped" }, 202);
+  });
 
   /** Called once at start, before any request. */
   const resumeTexts = () =>

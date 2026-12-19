@@ -4,11 +4,20 @@ import type { Job, Outbox } from "./outbox.ts";
 import { orderFacts, shopperMobile, valuesFor, type WebhookOrder } from "./messages.ts";
 import { maskMobile } from "./mobile.ts";
 import { type Outcome, type SenderDeps, sendSms } from "./sender.ts";
-import type { MessageId, Settings } from "./settings.ts";
+import type { appMessageIds, MessageId, Settings } from "./settings.ts";
 
 export type OrderEvent =
   | { kind: "created" | "fullyPaid" | "cancelled"; order: WebhookOrder }
   | { kind: "fulfilled" | "trackingUpdated"; order: WebhookOrder; fulfillment: { id: string; trackingNumber: string } };
+
+/** A text another app of the shop asks for. */
+export interface AppText {
+  /** The app's own name for this text: the same id never brings a second text. */
+  id: string;
+  to: string;
+  message: (typeof appMessageIds)[number];
+  values: Record<string, string>;
+}
 
 export interface OrderDeps extends SenderDeps {
   keys: SentKeys;
@@ -25,6 +34,11 @@ const LABELS: Record<MessageId, string> = {
   tracking: "کد رهگیری",
   cancelled: "لغو سفارش",
   staffNewOrder: "سفارش تازه",
+  restock: "موجود شدن کالا",
+  priceDrop: "کم شدن قیمت",
+  answer: "پاسخ پرسش",
+  returnUpdate: "مرجوعی",
+  cartReminder: "یادآوری سبد",
   login: "کد ورود",
 };
 
@@ -81,6 +95,8 @@ export async function queueOrderEvent(deps: OrderDeps, settings: Settings, event
         return;
       case "fulfilled": {
         const id = event.fulfillment.id;
+        // Nothing was sent when the order is, for example, a wallet charge.
+        if (order.isShippingRequired === false) return;
         if (!isOn("sent") || !(await once(`fulfillment:${id}:sent`))) return;
         // A code given now needs no second text later.
         if (tracking.trim()) await once(`fulfillment:${id}:tracking`);
@@ -128,6 +144,27 @@ export async function queueOrderEvent(deps: OrderDeps, settings: Settings, event
   return jobs;
 }
 
+/** Puts another app's text in the outbox, once for each id. Null when it was there before or this text is off. */
+export async function queueAppText(deps: OrderDeps, settings: Settings, { id, to, message, values }: AppText): Promise<Job | null> {
+  const key = `app:${id}`;
+  if (!settings.messages[message].enabled || (await deps.keys.has(key))) return null;
+  const job: Job = {
+    id: createHash("sha256").update(key).digest("hex").slice(0, 24),
+    keys: [key],
+    addedAt: new Date().toISOString(),
+    to,
+    message,
+    values: { ...values, shop: settings.shopName },
+    orderId: "",
+    orderNumber: "",
+    state: "waiting",
+    reason: "",
+  };
+  await deps.outbox.add([job]);
+  await deps.keys.claim(key);
+  return job;
+}
+
 /** Sends a text from the outbox. Null when it is not there in that state, as after a second click on "send again". */
 export async function sendJob(deps: OrderDeps, settings: Settings, id: string, from: "waiting" | "unsent" = "waiting") {
   const job = await deps.outbox.move(id, from, "sending");
@@ -141,7 +178,7 @@ export async function sendJob(deps: OrderDeps, settings: Settings, id: string, f
   }
   if (outcome.status === "sent") await deps.outbox.remove(id, "sending");
   else await deps.outbox.move(id, "sending", "unsent", outcome.reason);
-  if (outcome.status === "skipped" || job.message === "staffNewOrder") return outcome;
+  if (outcome.status === "skipped" || job.message === "staffNewOrder" || !job.orderId) return outcome;
   const line =
     outcome.status === "sent"
       ? `پیامک «${LABELS[job.message]}» به ${maskMobile(job.to)} فرستاده شد.`

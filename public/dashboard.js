@@ -29,7 +29,7 @@ const locale = () => (language === "fa" ? "fa-IR" : "en-GB");
 const digits = (text) => (language === "fa" ? String(text).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]) : String(text));
 const latin = (text) => String(text).replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 0xf));
 const dateTime = (text) => new Date(text).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tehran" });
-const SAMPLE = { order: "۱۲۳۴", amount: "۲۵٬۰۰۰٬۰۰۰", name: "علی", tracking: "۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸۹۰۱۲", code: "۴۸۲۱۳" };
+const SAMPLE = { order: "۱۲۳۴", amount: "۲۵٬۰۰۰٬۰۰۰", name: "علی", tracking: "۱۲۳۴۵۶۷۸۹۰۱۲۳۴۵۶۷۸۹۰۱۲", code: "۴۸۲۱۳", product: "گوشی نمونه", link: "shop.ir/p/12", status: "تأیید شد", stop: "shop.ir/s/12" };
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (whole, name) => values[name] ?? whole);
 
 /* ---------- talking to the dashboard ---------- */
@@ -228,6 +228,7 @@ function panelsTab(box) {
 /* ---------- tab: messages ---------- */
 
 const ORDER_MESSAGES = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder"];
+const APP_MESSAGES = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder"];
 
 function messageGroup(id, inputs, { withSwitch = true } = {}) {
   const saved = settings.messages[id];
@@ -238,7 +239,7 @@ function messageGroup(id, inputs, { withSwitch = true } = {}) {
   const showPreview = () => (preview.textContent = `${t.preview}: ${fill(text.value, { ...SAMPLE, shop: settings.shopName || "فروشگاه" })}`);
   text.addEventListener("input", showPreview);
   showPreview();
-  const names = (id === "login" ? ["code", "shop"] : ["order", "amount", "name", "tracking", "shop"]).map((name) => t.placeholderNames[name]).join("، ");
+  const names = settings.placeholders[id].map((name) => t.placeholderNames[name]).join("، ");
   const chosen = [settings.mainPanel, settings.backupPanel].filter((panel) => panel && panel !== "fake");
   const patterns = Object.fromEntries(
     chosen.map((panel) => [panel, ltrInput({ value: saved.patterns[panel] ?? "" })]),
@@ -280,7 +281,8 @@ const collectMessages = (inputs) => ({
 function messagesTab(box) {
   const inputs = {};
   const form = saveBar(() => collectMessages(inputs));
-  box.replaceChildren(form(h("section", { className: "part" }, ORDER_MESSAGES.map((id) => messageGroup(id, inputs)))));
+  box.replaceChildren(form(h("section", { className: "part" }, ORDER_MESSAGES.map((id) => messageGroup(id, inputs))),
+    h("section", { className: "part" }, h("h2", {}, t.appMessages), h("p", { className: "hint" }, t.appMessagesHint), APP_MESSAGES.map((id) => messageGroup(id, inputs)))));
 }
 
 /* ---------- tab: staff ---------- */
@@ -374,7 +376,7 @@ function loginTab(box) {
 
 async function logTab(box) {
   const to = ltrInput({ inputMode: "tel", placeholder: "09xx xxx xxxx" });
-  const which = h("select", {}, [...ORDER_MESSAGES, "login"].map((id) => h("option", { value: id }, t.messageNames[id])));
+  const which = h("select", {}, [...ORDER_MESSAGES, ...APP_MESSAGES, "login"].map((id) => h("option", { value: id }, t.messageNames[id])));
   const result = h("p", { className: "hint", role: "status" });
   const send = h("button", { type: "submit", className: "btn primary" }, t.send);
   const test = h(
@@ -467,7 +469,7 @@ async function logTab(box) {
               {},
               h("td", {}, dateTime(text.at)),
               h("td", { className: "ltr" }, text.to),
-              h("td", {}, t.messageNames[text.message], h("div", { className: "hint" }, t.order(digits(text.orderNumber)))),
+              h("td", {}, t.messageNames[text.message], text.orderNumber && h("div", { className: "hint" }, t.order(digits(text.orderNumber)))),
               h("td", { className: "reason" }, text.reason),
               h(
                 "td",

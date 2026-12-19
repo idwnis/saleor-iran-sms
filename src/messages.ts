@@ -5,6 +5,7 @@ export interface WebhookOrder {
   id: string;
   number: string;
   chargeStatus: string;
+  isShippingRequired?: boolean;
   userEmail: string | null;
   channel: { currencyCode: string };
   total: { gross: { amount: number } };
