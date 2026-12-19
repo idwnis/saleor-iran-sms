@@ -40,6 +40,9 @@ const LABELS: Record<MessageId, string> = {
   returnUpdate: "مرجوعی",
   cartReminder: "یادآوری سبد",
   partnerUpdate: "حساب همکار",
+  deliveryCode: "کد تحویل",
+  reservation: "رزرو",
+  tradeIn: "تعویض گوشی",
   login: "کد ورود",
 };
 
