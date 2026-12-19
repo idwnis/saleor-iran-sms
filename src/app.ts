@@ -4,12 +4,13 @@ import { bodyLimit } from "hono/body-limit";
 import type { JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
-import type { SendLog, SentKeys } from "./log.ts";
+import { type SendLog, type SentKeys, serialize } from "./log.ts";
 import { answerSignature, createLoginCodes, type LoginRoute, pluginSignature, SIGNATURE_HEADER } from "./login.ts";
 import { APP_IDENTIFIER, manifest, orderWebhooks } from "./manifest.ts";
 import type { WebhookOrder } from "./messages.ts";
-import { normalizeMobile } from "./mobile.ts";
-import { handleOrderEvent, type OrderEvent } from "./orders.ts";
+import { maskMobile, normalizeMobile } from "./mobile.ts";
+import { type OrderEvent, queueOrderEvent, resume, sendJob } from "./orders.ts";
+import type { Outbox } from "./outbox.ts";
 import { dashboardPage } from "./pages.ts";
 import { catalogEntry, isPanelId, type PanelId } from "./panels/index.ts";
 import type { Panel } from "./panels/types.ts";
@@ -39,6 +40,7 @@ export interface Deps {
   panels: Record<PanelId, Panel>;
   sendLog: SendLog;
   sentKeys: SentKeys;
+  outbox: Outbox;
   /** Server log. Never receives codes, keys or full numbers. */
   print?: (line: string) => void;
   /** Runs work after the answer to Saleor has gone. */
@@ -64,7 +66,7 @@ const sameAddress = (a: string | undefined, b: string) => {
 };
 
 export function createApp(deps: Deps) {
-  const { config, keys, api, store, panels, sendLog, sentKeys, print = console.log } = deps;
+  const { config, keys, api, store, panels, sendLog, sentKeys, outbox, print = console.log } = deps;
   const background = deps.background ?? ((task) => void task.catch(() => undefined));
   const allowFake = config.isTestLoginOn;
   const app = new Hono();
@@ -113,7 +115,8 @@ export function createApp(deps: Deps) {
     const installation = await store.get();
     if (installation) await addOrderNote(api, installation.token, orderId, text);
   };
-  const orderDeps = { panels, log: sendLog, keys: sentKeys, note };
+  const orderDeps = { panels, log: sendLog, keys: sentKeys, outbox, note };
+  const oneEvent = serialize();
 
   for (const [path, { kind }] of Object.entries(orderWebhooks)) {
     app.post(`/api/webhooks/${path}`, async (c) => {
@@ -126,10 +129,12 @@ export function createApp(deps: Deps) {
       const event = (kind === "fulfilled" || kind === "trackingUpdated"
         ? { kind, order: payload.order, fulfillment }
         : { kind, order: payload.order }) as OrderEvent;
-      // Saleor gets its answer at once; the panels may take seconds. Keys stop a retried event from sending twice.
-      background(
-        handleOrderEvent(orderDeps, settings, event).catch((error: Error) => print(`${path}: ${error.name}`)),
-      );
+      // The texts are safe in the outbox before Saleor gets its answer; the panels may take seconds after it.
+      const jobs = await oneEvent(() => queueOrderEvent(orderDeps, settings, event));
+      const sendAll = async () => {
+        for (const { id } of jobs) await sendJob(orderDeps, settings, id).catch((error: Error) => print(`${path}: ${error.name}`));
+      };
+      background(sendAll());
       return c.json({});
     });
   }
@@ -284,5 +289,45 @@ export function createApp(deps: Deps) {
     }),
   );
 
-  return app;
+  /* ---------- texts that did not go ---------- */
+
+  app.get(
+    "/api/unsent",
+    forStaff(async (c) => {
+      const unsent = (await outbox.list()).filter((job) => job.state === "unsent").reverse();
+      return c.json({
+        texts: unsent.map(({ id, addedAt, to, message, orderNumber, reason }) => ({
+          id,
+          at: addedAt,
+          to: maskMobile(to),
+          message,
+          orderNumber,
+          reason,
+        })),
+      });
+    }),
+  );
+
+  app.post(
+    "/api/unsent/:id/send",
+    forStaff(async (c, installation) => {
+      const outcome = await sendJob(orderDeps, await loadSettings(installation), c.req.param("id") ?? "", "unsent");
+      return outcome ? c.json(outcome) : c.json({ error: "gone" }, 409);
+    }),
+  );
+
+  app.delete(
+    "/api/unsent/:id",
+    forStaff(async (c) => ((await outbox.remove(c.req.param("id") ?? "", "unsent")) ? c.json({}) : c.json({ error: "gone" }, 409))),
+  );
+
+  /** Called once at start, before any request. */
+  const resumeTexts = () =>
+    resume(orderDeps, async () => {
+      const installation = await store.get();
+      if (!installation) throw new SaleorError("Not installed");
+      return loadSettings(installation);
+    });
+
+  return Object.assign(app, { resumeTexts });
 }

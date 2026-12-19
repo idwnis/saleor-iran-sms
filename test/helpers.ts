@@ -6,6 +6,7 @@ import { createLocalJWKSet, exportJWK, FlattenedSign, generateKeyPair, SignJWT }
 import { createApp } from "../src/app.ts";
 import { encrypt } from "../src/crypto.ts";
 import { fileKeys, fileLog } from "../src/log.ts";
+import { fileOutbox } from "../src/outbox.ts";
 import { APP_IDENTIFIER } from "../src/manifest.ts";
 import { createPanels } from "../src/panels/index.ts";
 import type { SaleorApi } from "../src/saleor/api.ts";
@@ -74,6 +75,7 @@ export async function setUp({
     panels: createPanels(fetch),
     sendLog,
     sentKeys: fileKeys(directory),
+    outbox: fileOutbox(directory, SECRET),
     print: (line) => printed.push(line),
     background: (task) => void work.push(task),
     ...(now && { now }),

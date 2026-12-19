@@ -33,7 +33,7 @@ Orders › **پیامک‌ها**, in Persian or English, with five tabs:
 | پیام‌ها (Messages) | On/off and text of each message, a live preview, and the pattern code for each chosen panel |
 | کارکنان (Staff) | Names and numbers that get the new-order text |
 | ورود با پیامک (Login) | On/off, the limits, the login text and the secret shared with the plugin |
-| گزارش ارسال (Log) | A test send, and every send with its result. Numbers are shown masked. |
+| گزارش ارسال (Log) | A test send, the texts that did not go with a «ارسال دوباره» button, and every send with its result. Numbers are shown masked. |
 
 Placeholders: `{order}` order number, `{amount}` amount in toman, `{name}` shopper's first name, `{tracking}` post
 tracking code, `{shop}` shop name; the login text has only `{code}` and `{shop}`. Panels that send by pattern use the
@@ -75,7 +75,8 @@ Tests: `npm test` for the app; the plugin's tests run inside the Saleor containe
 ## Going live
 
 1. Run the app (the `Dockerfile` is ready) behind HTTPS, with `TEST_LOGIN=false`, a `SECRET_KEY` kept safe, and a
-   volume for `/data` (the send log and the guard against double texts). On stop it finishes texts already on
+   volume for `/data` (the send log, the texts on their way and the guard
+   against double texts; run one copy of the app only). On stop it finishes texts already on
    their way, which can take up to 16 s: give the container 30 s (`docker run --stop-timeout 30`, or
    `stop_grace_period: 30s` in Compose).
 2. Install it in the dashboard from `https://<app address>/api/manifest`.

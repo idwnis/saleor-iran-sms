@@ -25,7 +25,7 @@ export interface SendLog {
 const LOOKS_LIKE_CODE = /(?<!\d)\d{4,6}(?!\d)/;
 
 /** Writes one task at a time, so that two webhooks never interleave a rewrite. */
-const queue = () => {
+export const serialize = () => {
   let tail: Promise<unknown> = Promise.resolve();
   return <T>(task: () => Promise<T>) => {
     const run = tail.then(task, task);
@@ -50,7 +50,7 @@ async function replace(path: string, lines: string[]) {
 
 export function fileLog(directory: string, keep = 5000): SendLog {
   const path = join(directory, "sms-log.jsonl");
-  const serial = queue();
+  const serial = serialize();
   let count: number | null = null;
   return {
     add: (entry) =>
@@ -84,7 +84,7 @@ export interface SentKeys {
 
 export function fileKeys(directory: string, keep = 20000): SentKeys {
   const path = join(directory, "sent-keys.txt");
-  const serial = queue();
+  const serial = serialize();
   let keys: string[] | null = null;
   const load = async () => (keys ??= await readLines(path));
   return {

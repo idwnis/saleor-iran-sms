@@ -435,8 +435,58 @@ async function logTab(box) {
     table.hidden = !rows.children.length;
     empty.hidden = rows.children.length > 0;
   };
-  box.replaceChildren(test, h("section", { className: "part" }, h("h2", {}, t.tabs.log), table, empty, more));
-  await load(0);
+  const unsentBox = h("section", { className: "part" });
+  const loadUnsent = async (message = "") => {
+    const { texts } = await call("GET", "/api/unsent");
+    const act = (method, path) => async (event) => {
+      event.currentTarget.disabled = true;
+      let answer;
+      try {
+        const { status, reason = "" } = await call(method, path);
+        answer = status ? `${t.testDone[status]} ${reason}` : "";
+      } catch (error) {
+        answer = error.answer?.error === "gone" ? t.unsentGone : errorText(error);
+      }
+      rows.replaceChildren();
+      await Promise.all([loadUnsent(answer), load(0)]);
+    };
+    unsentBox.hidden = !texts.length && !message;
+    unsentBox.replaceChildren(
+      h("h2", {}, t.unsent),
+      h("p", { className: "hint" }, t.unsentHint),
+      h("p", { className: "hint", role: "status" }, message),
+      h(
+        "table",
+        { className: "table", hidden: !texts.length },
+        h(
+          "tbody",
+          {},
+          texts.map((text) =>
+            h(
+              "tr",
+              {},
+              h("td", {}, dateTime(text.at)),
+              h("td", { className: "ltr" }, text.to),
+              h("td", {}, t.messageNames[text.message], h("div", { className: "hint" }, t.order(digits(text.orderNumber)))),
+              h("td", { className: "reason" }, text.reason),
+              h(
+                "td",
+                {},
+                h(
+                  "div",
+                  { className: "row" },
+                  h("button", { type: "button", className: "btn primary", onclick: act("POST", `/api/unsent/${text.id}/send`) }, t.sendAgain),
+                  h("button", { type: "button", className: "btn", onclick: act("DELETE", `/api/unsent/${text.id}`) }, t.drop),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  };
+  box.replaceChildren(test, unsentBox, h("section", { className: "part" }, h("h2", {}, t.tabs.log), table, empty, more));
+  await Promise.all([loadUnsent(), load(0)]);
 }
 
 /* ---------- drawing ---------- */

@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileKeys, fileLog } from "../src/log.ts";
 import type { WebhookOrder } from "../src/messages.ts";
-import { handleOrderEvent } from "../src/orders.ts";
+import { fileOutbox } from "../src/outbox.ts";
+import { type OrderDeps, type OrderEvent, queueOrderEvent, resume, sendJob } from "../src/orders.ts";
 import { createPanels, type PanelId } from "../src/panels/index.ts";
 import type { Panel, SendRequest, SendResult } from "../src/panels/types.ts";
 import { sendSms } from "../src/sender.ts";
 import { applyChanges, defaultSettings, type Settings } from "../src/settings.ts";
+
+const SECRET = "s".repeat(32);
+
+/** What the webhook does: queue, then send. */
+async function handleOrderEvent(deps: OrderDeps, settings: Settings, event: OrderEvent) {
+  for (const { id } of await queueOrderEvent(deps, settings, event)) await sendJob(deps, settings, id);
+}
 
 /** A panel that answers from a script and remembers what it was asked. */
 function scripted(answer: (request: SendRequest) => SendResult) {
@@ -33,7 +41,7 @@ async function setUp(mainAnswer: (r: SendRequest) => SendResult = () => ({ statu
   const panels = { ...createPanels(fetch), smsir: main.panel, kavenegar: backup.panel } as Record<PanelId, Panel>;
   const notes: string[] = [];
   const log = fileLog(directory);
-  const deps = { panels, log, keys: fileKeys(directory), note: async (_id: string, text: string) => void notes.push(text) };
+  const deps = { panels, log, keys: fileKeys(directory), outbox: fileOutbox(directory, SECRET), note: async (_id: string, text: string) => void notes.push(text) };
   let settings: Settings = applyChanges(defaultSettings(), {
     shopName: "دنا",
     panels: { smsir: { codes: { apiKey: "main-key-12345" } }, kavenegar: { codes: { apiKey: "backup-key-1234" } } },
@@ -51,7 +59,9 @@ async function setUp(mainAnswer: (r: SendRequest) => SendResult = () => ({ statu
     ),
   });
   const entries = async () => (await log.list(0, 100)).entries.reverse();
-  return { deps, main, backup, notes, entries, settings: () => settings, set: (s: Settings) => void (settings = s) };
+  /** The app after a restart: the same files, nothing in memory. */
+  const restarted = () => ({ ...deps, keys: fileKeys(directory), outbox: fileOutbox(directory, SECRET) });
+  return { deps, directory, restarted, main, backup, notes, entries, settings: () => settings, set: (s: Settings) => void (settings = s) };
 }
 
 const order = (more: Partial<WebhookOrder> = {}): WebhookOrder => ({
@@ -210,4 +220,64 @@ test("only the placeholders in the text are sent", async () => {
   t.set(applyChanges(t.settings(), { messages: { cancelled: { text: "سفارش {order} لغو شد" } } }));
   await handleOrderEvent(t.deps, t.settings(), { kind: "cancelled", order: order() });
   assert.deepEqual(t.main.asked[0]!.values, { order: "۱۰۰۱" });
+});
+
+/* ---------- the outbox ---------- */
+
+const cancelled = { kind: "cancelled", order: order() } as const;
+
+test("a text queued before a stop goes after the restart, once", async () => {
+  const t = await setUp();
+  await queueOrderEvent(t.deps, t.settings(), cancelled);
+  assert.equal(t.main.asked.length, 0);
+  const after = t.restarted();
+  await resume(after, async () => t.settings());
+  await resume(after, async () => t.settings());
+  await handleOrderEvent(after, t.settings(), cancelled);
+  assert.equal(t.main.asked.length, 1);
+  assert.deepEqual(await after.outbox.list(), []);
+});
+
+test("stopping between the outbox and the keys does not bring a second text", async () => {
+  const t = await setUp();
+  const noKeys = { ...t.deps, keys: { ...t.deps.keys, claim: async () => Promise.reject(new Error("stopped")) } };
+  await assert.rejects(queueOrderEvent(noKeys, t.settings(), cancelled));
+  const after = t.restarted();
+  await resume(after, async () => t.settings());
+  // Saleor had no answer, so it sends the event again.
+  await handleOrderEvent(after, t.settings(), cancelled);
+  assert.equal(t.main.asked.length, 1);
+});
+
+test("a text that was with a panel at the stop, or is old, waits for a person", async () => {
+  const t = await setUp();
+  const [first] = await queueOrderEvent(t.deps, t.settings(), cancelled);
+  await t.deps.outbox.move(first!.id, "waiting", "sending");
+  await queueOrderEvent(t.deps, t.settings(), { ...cancelled, order: order({ id: "order-2" }) });
+  await resume(t.restarted(), async () => t.settings(), Date.now() + 13 * 60 * 60_000);
+  assert.equal(t.main.asked.length, 0);
+  assert.deepEqual((await t.restarted().outbox.list()).map((job) => job.state), ["unsent", "unsent"]);
+});
+
+test("a failed text can be sent again, and two clicks send one", async () => {
+  let isDown = true;
+  const t = await setUp(() => (isDown ? { status: "rejected", reason: "no" } : { status: "sent", messageId: "m2" }));
+  await handleOrderEvent(t.deps, t.settings(), cancelled);
+  const [job] = await t.deps.outbox.list();
+  assert.deepEqual([job!.state, job!.reason], ["unsent", "no"]);
+  isDown = false;
+  const answers = await Promise.all([1, 2].map(() => sendJob(t.deps, t.settings(), job!.id, "unsent")));
+  assert.equal(answers.filter((answer) => answer?.status === "sent").length, 1);
+  assert.equal(answers.filter((answer) => answer === null).length, 1);
+  assert.equal(t.main.asked.length, 2);
+  assert.deepEqual(await t.deps.outbox.list(), []);
+  assert.match(t.notes.at(-1)!, /فرستاده شد/);
+});
+
+test("the outbox file shows no number and only its owner can read it", async () => {
+  const t = await setUp();
+  await queueOrderEvent(t.deps, t.settings(), cancelled);
+  const path = join(t.directory, "outbox");
+  assert.doesNotMatch(await readFile(path, "utf8"), /0912/);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
 });

@@ -1,6 +1,6 @@
 /**
- * Work that runs after Saleor has had its answer: the texts of an order event. Its key is claimed before the
- * text goes, so a send cut off by a restart would never be tried again; on shutdown the server waits for them.
+ * Work that runs after Saleor has had its answer: the texts of an order event. A send cut
+ * off by a stop has to be sent again by hand (outbox.ts), so on shutdown the server waits for them.
  */
 export function createTasks() {
   const running = new Set<Promise<unknown>>();

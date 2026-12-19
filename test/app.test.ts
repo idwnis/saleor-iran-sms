@@ -197,3 +197,23 @@ test("only the dashboard may show the pages", async () => {
   const policy = (await (await setUp()).send("GET", "/dashboard/sms")).headers.get("content-security-policy");
   assert.match(policy ?? "", /frame-ancestors https:\/\/admin\.shop\.ir$/);
 });
+
+test("staff see the texts that did not go, with the number hidden, and send or drop them", async () => {
+  const t = await setUp();
+  for (const id of ["order-u1", "order-u2"]) {
+    const payload = { ...orderPayload(id), recipient: { privateMetafield: null } }; // no panel chosen yet
+    const body = JSON.stringify(payload);
+    await t.send("POST", "/api/webhooks/order-created", body, { "saleor-signature": await sign(body) });
+  }
+  await t.settle();
+  assert.equal((await t.send("GET", "/api/unsent")).status, 401);
+  const unsent = async () => ((await (await t.asStaff("GET", "/api/unsent")).json()) as any).texts;
+  const [second, first] = await unsent();
+  assert.equal(first.to, "0912***8899");
+  assert.equal(first.orderNumber, "1001");
+  t.setSaved(sealed(shopSettings));
+  assert.equal(((await (await t.asStaff("POST", `/api/unsent/${first.id}/send`)).json()) as any).status, "sent");
+  assert.equal((await t.asStaff("POST", `/api/unsent/${first.id}/send`)).status, 409);
+  assert.equal((await t.asStaff("DELETE", `/api/unsent/${second.id}`)).status, 200);
+  assert.deepEqual(await unsent(), []);
+});
