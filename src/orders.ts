@@ -39,6 +39,7 @@ const LABELS: Record<MessageId, string> = {
   answer: "پاسخ پرسش",
   returnUpdate: "مرجوعی",
   cartReminder: "یادآوری سبد",
+  partnerUpdate: "حساب همکار",
   login: "کد ورود",
 };
 

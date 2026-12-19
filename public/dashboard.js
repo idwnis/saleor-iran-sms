@@ -228,7 +228,7 @@ function panelsTab(box) {
 /* ---------- tab: messages ---------- */
 
 const ORDER_MESSAGES = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder"];
-const APP_MESSAGES = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder"];
+const APP_MESSAGES = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder", "partnerUpdate"];
 
 function messageGroup(id, inputs, { withSwitch = true } = {}) {
   const saved = settings.messages[id];

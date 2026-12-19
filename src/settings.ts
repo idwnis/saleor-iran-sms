@@ -5,10 +5,10 @@ import { normalizeMobile } from "./mobile.ts";
 import { catalogEntry, isPanelId, type PanelId, panelIds } from "./panels/index.ts";
 import type { PanelCodes } from "./panels/types.ts";
 
-export const messageIds = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder", "restock", "priceDrop", "answer", "returnUpdate", "cartReminder", "login"] as const;
+export const messageIds = ["placedPaid", "placed", "paid", "sent", "tracking", "cancelled", "staffNewOrder", "restock", "priceDrop", "answer", "returnUpdate", "cartReminder", "partnerUpdate", "login"] as const;
 export type MessageId = (typeof messageIds)[number];
 /** Sent for the shop's other apps, through /api/send. */
-export const appMessageIds = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder"] as const satisfies MessageId[];
+export const appMessageIds = ["restock", "priceDrop", "answer", "returnUpdate", "cartReminder", "partnerUpdate"] as const satisfies MessageId[];
 
 export interface MessageSettings {
   enabled: boolean;
@@ -63,6 +63,7 @@ export const PLACEHOLDERS: Record<MessageId, string[]> = {
   answer: ["product", "link", "shop"],
   returnUpdate: ["order", "status", "shop"],
   cartReminder: ["name", "link", "stop", "shop"],
+  partnerUpdate: ["name", "status", "link", "shop"],
   login: ["code", "shop"],
 };
 
@@ -79,6 +80,7 @@ const DEFAULT_TEXTS: Record<MessageId, string> = {
   answer: "پرسش شما درباره {product} پاسخ داده شد: {link} {shop}",
   returnUpdate: "مرجوعی سفارش {order}: {status} {shop}",
   cartReminder: "{name} عزیز، خرید شما نیمه‌تمام مانده است: {link} لغو یادآوری: {stop} {shop}",
+  partnerUpdate: "{name} عزیز، حساب همکاری شما: {status} {link} {shop}",
   login: "کد ورود شما به {shop}: {code}",
 };
 

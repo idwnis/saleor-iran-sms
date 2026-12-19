@@ -1,7 +1,7 @@
 import { SETTINGS_KEY } from "./saleor/api.ts";
 
 export const APP_IDENTIFIER = "saleor.iran-sms";
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = "0.3.0";
 
 /** Settings travel inside each signed webhook, so no extra call is needed and they are never out of date. */
 const RECIPIENT = `recipient { privateMetafield(key: "${SETTINGS_KEY}") }`;
