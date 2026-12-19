@@ -6,7 +6,9 @@ import json
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 
 from saleor.account.models import User
 from saleor.core.jwt import JWT_REFRESH_TYPE, jwt_decode
@@ -169,9 +171,53 @@ def test_an_inactive_plugin_does_nothing(app_answers):
 
 def test_the_signature_matches_the_apps_format():
     body = json.dumps({"a": 1})
-    header = client.signature_header("k", body, 1_700_000_000)
-    expected = hmac.new(b"k", f"1700000000.{body}".encode(), hashlib.sha256).hexdigest()
-    assert header == f"t=1700000000,v1={expected}"
+    header = client.signature_header("k", "send", body, 1_700_000_000)
+    expected = hmac.new(b"k", f"1700000000.send.{body}".encode(), hashlib.sha256).hexdigest()
+    assert header == f"t=1700000000,v2={expected}"
+
+
+class FakeResponse:
+    def __init__(self, content: bytes, signature: str | None, status_code: int = 200):
+        self.status_code = status_code
+        self.content = content
+        self.headers = {"X-Sms-Login-Signature": signature} if signature else {}
+
+    def json(self):
+        return json.loads(self.content)
+
+
+def answering(monkeypatch, sign):
+    """requests.post answers {"status": "ok"}, signed by sign(request_mac, content)."""
+
+    def fake_post(url, data, headers, **kwargs):
+        request_mac = headers["X-Sms-Login-Signature"].split("v2=")[1]
+        content = '{"status":"ok","mobile":"09121234567"}'.encode()
+        return FakeResponse(content, sign(request_mac, content))
+
+    monkeypatch.setattr(client.requests, "post", fake_post)
+
+
+def mac(secret: str, request_mac: str, content: bytes) -> str:
+    return "v2=" + hmac.new(secret.encode(), b"answer." + request_mac.encode() + b"." + content, hashlib.sha256).hexdigest()
+
+
+def test_an_answer_signed_by_the_app_for_this_request_is_trusted(monkeypatch):
+    answering(monkeypatch, lambda request_mac, content: mac(SECRET, request_mac, content))
+    assert client.call("http://sms.local", SECRET, "/api/login/check", {}) == {"status": "ok", "mobile": "09121234567"}
+
+
+@pytest.mark.parametrize(
+    "sign",
+    [
+        lambda request_mac, content: None,
+        lambda request_mac, content: mac("another-secret", request_mac, content),
+        lambda request_mac, content: mac(SECRET, "0" * 64, content),
+    ],
+    ids=["unsigned", "other secret", "signed for another request"],
+)
+def test_an_answer_not_signed_for_this_request_is_ignored(monkeypatch, sign):
+    answering(monkeypatch, sign)
+    assert client.call("http://sms.local", SECRET, "/api/login/check", {}) is None
 
 
 @pytest.mark.django_db
@@ -212,3 +258,14 @@ def test_the_plugin_waits_longer_than_a_main_and_a_backup_panel_together(monkeyp
     assert client.call("http://sms.local", SECRET, "/api/login/send", {}) is None
     # The app tries the main panel then the backup, each for up to 8 seconds.
     assert seen["timeout"] > 2 * 8
+
+
+@pytest.mark.django_db
+def test_the_customer_is_found_with_a_query_saleors_metadata_index_can_serve(app_answers):
+    _, answers = app_answers
+    answers["/api/login/check"] = {"status": "ok", "mobile": "09121234567"}
+    with CaptureQueriesContext(connection) as queries:
+        make_plugin().external_obtain_access_tokens({"mobile": "09121234567", "code": "1"}, request(), None)
+    lookup = next(q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"])
+    # Containment (@>) is what the GIN index on private_metadata answers; a key lookup (->) reads every row.
+    assert '"account_user"."private_metadata" @>' in lookup

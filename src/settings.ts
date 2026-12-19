@@ -189,7 +189,16 @@ export function applyChanges(current: Settings, input: unknown, { allowFake = fa
   }
   if (next.backupPanel && next.backupPanel === next.mainPanel) throw new SettingsError("backupPanel", "same_panel");
   if (next.login.enabled && !next.login.sharedSecret) throw new SettingsError("login.sharedSecret", "required");
+  if (next.login.limits.resendSeconds > next.login.limits.codeSeconds) {
+    throw new SettingsError("login.limits.resendSeconds", "longer_than_code");
+  }
   return next;
+}
+
+/** Outside test mode a fake panel saved earlier counts as no panel: it would only pretend to send. */
+export function withoutFakePanels(settings: Settings): Settings {
+  const real = (id: PanelId | null) => (id && catalogEntry(id).isFake ? null : id);
+  return { ...settings, mainPanel: real(settings.mainPanel), backupPanel: real(settings.backupPanel) };
 }
 
 /** A new secret for the login plugin. It is shown to the owner once, then only kept here. */

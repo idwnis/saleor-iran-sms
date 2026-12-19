@@ -5,7 +5,7 @@ import type { JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.ts";
 import { decrypt, encrypt } from "./crypto.ts";
 import type { SendLog, SentKeys } from "./log.ts";
-import { createLoginCodes, isSignedByPlugin, SIGNATURE_HEADER } from "./login.ts";
+import { answerSignature, createLoginCodes, type LoginRoute, pluginSignature, SIGNATURE_HEADER } from "./login.ts";
 import { APP_IDENTIFIER, manifest, orderWebhooks } from "./manifest.ts";
 import type { WebhookOrder } from "./messages.ts";
 import { normalizeMobile } from "./mobile.ts";
@@ -28,6 +28,7 @@ import {
   renewSharedSecret,
   type Settings,
   SettingsError,
+  withoutFakePanels,
 } from "./settings.ts";
 
 export interface Deps {
@@ -67,8 +68,10 @@ export function createApp(deps: Deps) {
   const background = deps.background ?? ((task) => void task.catch(() => undefined));
   const allowFake = config.isTestLoginOn;
   const app = new Hono();
-  const openSettings = (saved: string | null | undefined): Settings =>
-    saved ? parseSettings(decrypt(saved, config.secretKey)) : defaultSettings();
+  const openSettings = (saved: string | null | undefined): Settings => {
+    const settings = saved ? parseSettings(decrypt(saved, config.secretKey)) : defaultSettings();
+    return allowFake ? settings : withoutFakePanels(settings);
+  };
 
   app.onError((error, c) => {
     // Only the kind of error: messages from libraries may repeat what was sent.
@@ -148,29 +151,39 @@ export function createApp(deps: Deps) {
     return cached.settings;
   };
   type PluginAnswer = (c: Context, settings: Settings, input: Record<string, unknown>) => Promise<Response>;
-  const fromPlugin = (answer: PluginAnswer) => async (c: Context) => {
+  const fromPlugin = (route: LoginRoute, answer: PluginAnswer) => async (c: Context) => {
     const installation = await store.get();
     if (!installation) return c.json({ error: "not_installed" }, 409);
     const body = await c.req.text();
     const settings = await loginSettings(installation);
-    if (!isSignedByPlugin(settings.login.sharedSecret, body, c.req.header(SIGNATURE_HEADER), now())) {
-      return c.json({ error: "signature" }, 401);
-    }
-    c.header("Cache-Control", "no-store");
-    let input: unknown = null;
-    try {
-      input = JSON.parse(body);
-    } catch {
-      /* answered below */
-    }
-    if (typeof input !== "object" || input === null) return c.json({ error: "body" }, 400);
-    if (!settings.login.enabled) return c.json({ status: "disabled" });
-    return answer(c, settings, input as Record<string, unknown>);
+    const secret = settings.login.sharedSecret;
+    const requestMac = pluginSignature(secret, route, body, c.req.header(SIGNATURE_HEADER), now());
+    if (!requestMac) return c.json({ error: "signature" }, 401);
+    const answered = await (async () => {
+      let input: unknown = null;
+      try {
+        input = JSON.parse(body);
+      } catch {
+        /* answered below */
+      }
+      if (typeof input !== "object" || input === null) return c.json({ error: "body" }, 400);
+      if (!settings.login.enabled) return c.json({ status: "disabled" });
+      return answer(c, settings, input as Record<string, unknown>);
+    })();
+    const text = await answered.text();
+    return new Response(text, {
+      status: answered.status,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        [SIGNATURE_HEADER]: answerSignature(secret, requestMac, text),
+      },
+    });
   };
 
   app.post(
     "/api/login/send",
-    fromPlugin(async (c, settings, input) => {
+    fromPlugin("send", async (c, settings, input) => {
       const mobile = normalizeMobile(String(input.mobile ?? ""));
       if (!mobile) return c.json({ status: "invalid_mobile" });
       const asked = codes.request(mobile, String(input.ip ?? "unknown").slice(0, 64), settings.login.limits);
@@ -186,7 +199,7 @@ export function createApp(deps: Deps) {
 
   app.post(
     "/api/login/check",
-    fromPlugin(async (c, settings, input) => {
+    fromPlugin("check", async (c, settings, input) => {
       const mobile = normalizeMobile(String(input.mobile ?? ""));
       if (!mobile) return c.json({ status: "invalid_mobile" });
       const checked = codes.check(mobile, String(input.code ?? ""), settings.login.limits);

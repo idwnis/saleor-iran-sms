@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { createLoginCodes, signatureHeader } from "../src/login.ts";
+import { createLoginCodes, type LoginRoute, signatureHeader } from "../src/login.ts";
 import { fakeOutbox } from "../src/panels/fake.ts";
 import { applyChanges, defaultSettings, type LoginLimits, renewSharedSecret } from "../src/settings.ts";
 import { SECRET, sealed, setUp } from "./helpers.ts";
@@ -109,26 +109,44 @@ async function loginApp(change: object = {}) {
     applyChanges(defaultSettings(), { shopName: "دنا", mainPanel: "fake" }, { allowFake: true }),
   );
   t.setSaved(sealed({ ...settings, login: { ...settings.login, enabled: (change as any).login?.enabled ?? true } }));
-  const call = async (path: string, body: object, key = secret, at = time.now()) => {
+  const call = async (path: LoginRoute, body: object, key = secret, at = time.now(), signedFor: LoginRoute = path) => {
     const text = JSON.stringify(body);
-    const answer = await t.send("POST", `/api/login/${path}`, text, { "x-sms-login-signature": signatureHeader(key, text, at) });
-    return { status: answer.status, json: (await answer.json()) as any };
+    const header = signatureHeader(key, signedFor, text, at);
+    const answer = await t.send("POST", `/api/login/${path}`, text, { "x-sms-login-signature": header });
+    const answerText = await answer.text();
+    return { status: answer.status, json: JSON.parse(answerText) as any, header, answerText, signed: answer.headers.get("x-sms-login-signature") };
   };
   return { t, time, call, secret };
 }
 
 const lastCode = () => fakeOutbox().at(-1)!.values.code!;
 
-test("the plugin's signature is HMAC-SHA256 of time and body", () => {
-  const header = signatureHeader("k", '{"a":1}', 1_700_000_000_000);
-  const expected = createHmac("sha256", "k").update('1700000000.{"a":1}').digest("hex");
-  assert.equal(header, `t=1700000000,v1=${expected}`);
+test("the plugin's signature is HMAC-SHA256 of time, route and body", () => {
+  const header = signatureHeader("k", "send", '{"a":1}', 1_700_000_000_000);
+  const expected = createHmac("sha256", "k").update('1700000000.send.{"a":1}').digest("hex");
+  assert.equal(header, `t=1700000000,v2=${expected}`);
+});
+
+test("a body signed for /send is refused at /check", async () => {
+  const { call } = await loginApp();
+  const replayed = await call("check", { mobile: "09121234567", code: "12345", ip: "1.2.3.4" }, undefined, undefined, "send");
+  assert.equal(replayed.status, 401);
+});
+
+test("the app signs its answer, bound to the request it answers", async () => {
+  const { call, secret } = await loginApp();
+  const sent = await call("send", { mobile: "09121234567", ip: "5.6.7.8" });
+  const requestMac = /v2=([0-9a-f]{64})$/.exec(sent.header)![1];
+  const expected = createHmac("sha256", secret).update(`answer.${requestMac}.${sent.answerText}`).digest("hex");
+  assert.equal(sent.signed, `v2=${expected}`);
+  const disabled = await call("check", { mobile: "bad", ip: "5.6.7.8" });
+  assert.ok(disabled.signed?.startsWith("v2="));
 });
 
 test("a shopper gets a code by SMS and signs in with it", async () => {
   const { call } = await loginApp();
   const sent = await call("send", { mobile: "۰۹۱۲ ۱۲۳ ۴۵۶۷", ip: "5.6.7.8" });
-  assert.deepEqual(sent, { status: 200, json: { status: "sent", resendSeconds: 60 } });
+  assert.deepEqual({ status: sent.status, json: sent.json }, { status: 200, json: { status: "sent", resendSeconds: 60 } });
   assert.equal(fakeOutbox().at(-1)!.to, "09121234567");
   assert.match(lastCode(), /^\d{5}$/);
   assert.deepEqual((await call("check", { mobile: "09121234567", code: lastCode(), ip: "5.6.7.8" })).json, {

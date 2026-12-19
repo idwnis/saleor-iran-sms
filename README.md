@@ -75,11 +75,13 @@ Tests: `npm test` for the app; the plugin's tests run inside the Saleor containe
 ## Going live
 
 1. Run the app (the `Dockerfile` is ready) behind HTTPS, with `TEST_LOGIN=false`, a `SECRET_KEY` kept safe, and a
-   volume for `/data` (the send log and the guard against double texts).
+   volume for `/data` (the send log and the guard against double texts). On stop it finishes texts already on
+   their way, which can take up to 16 s: give the container 30 s (`docker run --stop-timeout 30`, or
+   `stop_grace_period: 30s` in Compose).
 2. Install it in the dashboard from `https://<app address>/api/manifest`.
 3. Enter your panel's keys and pattern codes, «بررسی اتصال», then a test send.
 4. For SMS login: add the plugin to your Saleor image, make a secret on the login tab, save it in the plugin, switch
-   both on.
+   both on. The plugin and the app sign what they send each other, so update them together.
 
 ## License
 

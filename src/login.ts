@@ -120,21 +120,33 @@ export type LoginCodes = ReturnType<typeof createLoginCodes>;
 
 export const SIGNATURE_HEADER = "x-sms-login-signature";
 const MAX_SKEW_SECONDS = 60;
+export type LoginRoute = "send" | "check";
 
-const mac = (secret: string, seconds: number, body: string) =>
-  createHmac("sha256", secret).update(`${seconds}.${body}`).digest("hex");
+const hmac = (secret: string, text: string) => createHmac("sha256", secret).update(text).digest("hex");
 
-/** t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")> — what the plugin sends. */
-export const signatureHeader = (secret: string, body: string, atMs: number) => {
+/**
+ * t=<unix seconds>,v2=<hex HMAC-SHA256(secret, "<t>.<route>.<body>")> — what the plugin sends.
+ * The route is in it, so a body signed for /send is refused at /check.
+ */
+export const signatureHeader = (secret: string, route: LoginRoute, body: string, atMs: number) => {
   const seconds = Math.floor(atMs / 1000);
-  return `t=${seconds},v1=${mac(secret, seconds, body)}`;
+  return `t=${seconds},v2=${hmac(secret, `${seconds}.${route}.${body}`)}`;
 };
 
-export function isSignedByPlugin(secret: string, body: string, header: string | undefined, nowMs: number) {
-  if (!secret || !header) return false;
-  const match = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(header.trim());
-  if (!match) return false;
+/** The request's MAC when the plugin signed it, fresh, for this route; otherwise null. */
+export function pluginSignature(secret: string, route: LoginRoute, body: string, header: string | undefined, nowMs: number) {
+  if (!secret || !header) return null;
+  const match = /^t=(\d{1,12}),v2=([0-9a-f]{64})$/.exec(header.trim());
+  if (!match) return null;
   const seconds = Number(match[1]);
-  if (Math.abs(nowMs / 1000 - seconds) > MAX_SKEW_SECONDS) return false;
-  return timingSafeEqual(Buffer.from(mac(secret, seconds, body), "hex"), Buffer.from(match[2]!, "hex"));
+  if (Math.abs(nowMs / 1000 - seconds) > MAX_SKEW_SECONDS) return null;
+  const expected = Buffer.from(hmac(secret, `${seconds}.${route}.${body}`), "hex");
+  return timingSafeEqual(expected, Buffer.from(match[2]!, "hex")) ? match[2]! : null;
 }
+
+/**
+ * v2=<hex HMAC-SHA256(secret, "answer.<request MAC>.<answer body>")> — what the app sends back. Bound to the
+ * request, so an answer cannot be replayed to another request, and checked by the plugin before it trusts "ok".
+ */
+export const answerSignature = (secret: string, requestMac: string, body: string) =>
+  `v2=${hmac(secret, `answer.${requestMac}.${body}`)}`;

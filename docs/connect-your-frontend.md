@@ -55,8 +55,11 @@ brackets), expired code, account switched off, or «ورود با پیامک د�
 
 ## Things to know
 
-- New customers have an address like `m09121234567@sms-login.invalid`. It receives no mail. Let the shopper add a
-  real email on their account page if you want one; the number stays the key for SMS login.
+- New customers have an address like `m09121234567@sms-login.invalid`. It receives no mail. The shopper cannot
+  change it themselves: Saleor's `requestEmailChange` asks for the account's password, and SMS customers have none
+  (a password reset would go to the address that receives no mail). If a customer wants a real email, staff can
+  change it in the dashboard under Customers. SMS login keeps working, because it finds the customer by the number
+  kept in the account's private metadata, not by the email.
 - Staff accounts can never sign in this way.
 - Codes and the counters behind the limits live in the app's memory. Restarting the app forgets them: codes already
   sent stop working and the counters start again.

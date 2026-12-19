@@ -53,6 +53,33 @@ test("a signed 'order created' for a paid order sends the combined text and note
   assert.match(t.notes[0]!.message, /0912\*\*\*8899/);
 });
 
+test("the same webhook delivered twice before the first send finishes sends once", async () => {
+  const t = await setUp();
+  const body = JSON.stringify(orderPayload("order-twice"));
+  const headers = { "saleor-signature": await sign(body) };
+  await Promise.all([
+    t.send("POST", "/api/webhooks/order-created", body, headers),
+    t.send("POST", "/api/webhooks/order-created", body, headers),
+  ]);
+  await t.settle();
+  assert.equal(t.notes.filter((n) => n.order === "order-twice").length, 1);
+});
+
+for (const [label, phone] of [["an empty", ""], ["a foreign", "+14155550100"]] as const) {
+  test(`an order with ${label} phone and an ordinary email sends the shopper nothing and logs why`, async () => {
+    const t = await setUp();
+    const payload = orderPayload(`order-phone-${label}`);
+    payload.order.shippingAddress.phone = phone;
+    const body = JSON.stringify(payload);
+    const before = fakeOutbox().length;
+    await t.send("POST", "/api/webhooks/order-created", body, { "saleor-signature": await sign(body) });
+    await t.settle();
+    assert.equal(fakeOutbox().length, before);
+    const { entries } = (await t.sendLog.list(0, 50)) as any;
+    assert.deepEqual(entries.map((e: any) => [e.message, e.result, e.to]), [["placedPaid", "skipped", "—"]]);
+  });
+}
+
 test("a fulfillment webhook carries the parcel's tracking code", async () => {
   const t = await setUp();
   const body = JSON.stringify({ ...orderPayload("order-78"), fulfillment: { id: "ful-78", trackingNumber: "RR78IR" } });
@@ -111,6 +138,19 @@ test("the fake panel is offered only in test mode", async () => {
   assert.ok(!(await shown(false)).includes("fake"));
   const t = await setUp({ isTestLoginOn: false });
   assert.equal((await t.asStaff("PUT", "/api/settings", { mainPanel: "fake" })).status, 422);
+});
+
+test("a fake panel saved in test mode sends nothing once test mode is off", async () => {
+  const t = await setUp({ isTestLoginOn: false });
+  const before = fakeOutbox().length;
+  const body = JSON.stringify(orderPayload("order-fake-off"));
+  await t.send("POST", "/api/webhooks/order-created", body, { "saleor-signature": await sign(body) });
+  await t.settle();
+  assert.equal(fakeOutbox().length, before);
+  const { entries } = (await t.sendLog.list(0, 50)) as any;
+  assert.ok(entries.length > 0 && entries.every((e: any) => e.result === "skipped" && e.panel === null));
+  t.setSaved(sealed(shopSettings));
+  assert.equal(((await (await t.asStaff("GET", "/api/settings")).json()) as any).mainPanel, null);
 });
 
 test("a new login secret is shown once and kept encrypted", async () => {

@@ -142,7 +142,8 @@ class SmsLoginPlugin(BasePlugin):
     def _customer(self, mobile: str) -> tuple[User, bool]:
         """The one account whose private metadata holds this number, or a new customer."""
         with transaction.atomic():
-            matches = list(User.objects.select_for_update().filter(private_metadata__mobile=mobile)[:2])
+            # Containment (@>) is served by Saleor's GIN index on private_metadata; a key lookup would read every row.
+            matches = list(User.objects.select_for_update().filter(private_metadata__contains={"mobile": mobile})[:2])
             if len(matches) > 1:
                 logger.warning("SMS login refused: more than one account has the same mobile number.")
                 _refuse(UNAVAILABLE, AccountErrorCode.INVALID_CREDENTIALS)

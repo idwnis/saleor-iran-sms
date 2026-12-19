@@ -81,6 +81,15 @@ test("login limits stay within sane bounds", () => {
   assert.equal(next.login.limits.maxTries, 3);
 });
 
+test("the resend wait may not be longer than the code lives", () => {
+  const current = defaultSettings();
+  assert.throws(
+    () => applyChanges(current, { login: { limits: { codeSeconds: 60, resendSeconds: 90 } } }),
+    (e: SettingsError) => e.field === "login.limits.resendSeconds" && e.code === "longer_than_code",
+  );
+  assert.equal(applyChanges(current, { login: { limits: { codeSeconds: 90, resendSeconds: 90 } } }).login.limits.resendSeconds, 90);
+});
+
 test("login can be turned on only with a shared secret", () => {
   refuses({ login: { enabled: true } }, "login.sharedSecret", "required");
   const { settings, secret } = renewSharedSecret(defaultSettings());
